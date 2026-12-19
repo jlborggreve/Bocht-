@@ -437,6 +437,66 @@
           padding: 0 4px;
         }
       }
+
+      #moveTool,
+      #menu {
+        display: none;
+      }
+      body.planning nav #one,
+      body.planning nav #two,
+      body.planning nav #sound {
+        display: none;
+      }
+      body.planning #moveTool,
+      body.planning #menu {
+        display: inline-flex;
+        font-size: 12px;
+        padding: 0 8px;
+      }
+      body.planning #pause {
+        background: #a7e9c2;
+        color: #12383b;
+      }
+      body.planning #track {
+        background: #72b89e;
+      }
+      body.planning #bar {
+        background: #178462;
+      }
+      body.planning #week {
+        color: var(--ink);
+        font-size: 11px;
+      }
+      body.planning nav {
+        box-shadow: 0 0 0 2px #69bd9a;
+      }
+      @media (max-height: 520px) and (orientation: landscape) {
+        body.planning #moveTool {
+          order: 3;
+          width: 100%;
+        }
+      }
+      @media (max-width: 365px) {
+        body.planning #moveTool,
+        body.planning #menu {
+          padding: 0 4px;
+          font-size: 11px;
+        }
+      }
+      @media (max-height: 375px) and (orientation: landscape) {
+        article {
+          padding: 6px 12px;
+        }
+        article button {
+          margin-top: 3px;
+        }
+        #status {
+          margin-top: 4px;
+        }
+        article p {
+          margin: 2px 0;
+        }
+      }
     </style>
   </head>
   <body>
@@ -449,6 +509,7 @@
       <nav>
         <button id="pause" aria-label="Pauze"></button><button id="one" class="on">1×</button
         ><button id="two">2×</button><button id="sound" aria-label="Geluid"></button>
+        <button id="moveTool">Verplaats</button><button id="menu">Menu</button>
       </nav>
     </header>
     <main>
@@ -527,6 +588,8 @@
           notice("Opslaan lukt niet. Controleer je opslagruimte.");
         }
       }
+      let planning = false,
+        autoBuild = read("autoBuild", false);
       let S = read("game", null),
         audio,
         sound = read("sound", true),
@@ -617,6 +680,7 @@
           nextHome: 36,
           serial: 0,
         };
+        planning = false;
         undo = [];
         fx = [];
         drag = null;
@@ -1016,7 +1080,102 @@
         }
         return [x + ox, y + oy];
       }
-      const green = (a, vertical) => (Math.floor((S.t + (a % 4)) / 3) % 2 === 0) === vertical;
+      function phase(a, vertical) {
+        let t = (S.t + (a % 4)) % 6;
+        if (t < 3 !== vertical) return 0;
+        return t % 3 < 2.55 ? 2 : 1;
+      }
+      const green = (a, vertical) => phase(a, vertical) === 2;
+      function signals(a) {
+        // One signal beside each incoming lane, with the stop line on that same lane.
+        for (let e of adj.get(a) || []) {
+          let dx = (X(e.v) - X(a)) / e.len,
+            dy = (Y(e.v) - Y(a)) / e.len;
+          let active = phase(a, Math.abs(dy) > 0.7);
+          let r = clamp(32 / zoom, 0.92, 1.42);
+          g.save();
+          g.translate(X(a), Y(a));
+          g.rotate(Math.atan2(dy, dx));
+          path(
+            [
+              [0.46, -0.19],
+              [0.46, -0.025],
+            ],
+            "#fff",
+            0.055,
+          );
+          g.translate(0.44, -0.32);
+          g.scale(r, r);
+          box(-0.268, -0.128, 0.565, 0.298, 0.118, "#0b202e50");
+          box(-0.29, -0.16, 0.58, 0.3, 0.108, "#fffdf1");
+          box(-0.267, -0.138, 0.534, 0.256, 0.09, "#102833");
+          for (let i = 0; i < 3; i++) {
+            let x = (i - 1) * 0.164,
+              lit = active === i;
+            let color = ["#ff4c42", "#ffc32e", "#29f1a0"][i];
+            if (lit) dot(x, -0.01, 0.115, color + "55");
+            dot(x, -0.01, lit ? 0.082 : 0.057, lit ? color : "#41555a");
+            if (lit) dot(x - 0.018, -0.033, 0.022, "#ffffffbc");
+          }
+          g.restore();
+        }
+      }
+      // Draw the deck above ordinary traffic. Ramps rise smoothly and meet the road at height zero.
+      function lift(a, b, p) {
+        let len = dist(a, b),
+          u = clamp(Math.min(p, len - p) / Math.min(len / 2, 1.65), 0, 1);
+        let height = u * u * (3 - 2 * u) * Math.min(0.52, len * 0.135);
+        let dx = (X(b) - X(a)) / len,
+          dy = (Y(b) - Y(a)) / len;
+        let [sx, sy] = xy(dx, dy),
+          sign = sx < -0.001 || (Math.abs(sx) < 0.001 && sy < 0) ? -1 : 1;
+        return [dy * height * sign, -dx * height * sign];
+      }
+      function drawDeck(a, b, preview = false) {
+        let len = dist(a, b);
+        if (!len) return;
+        let dx = (X(b) - X(a)) / len,
+          dy = (Y(b) - Y(a)) / len;
+        function pt(p, h = 1, side = 0) {
+          let [u, v] = lift(a, b, p);
+          return [X(a) + dx * p + u * h - dy * side, Y(a) + dy * p + v * h + dx * side];
+        }
+        let count = Math.ceil(len * 6),
+          track = (h, side = 0) =>
+            Array.from({ length: count + 1 }, (_, i) => pt((i * len) / count, h, side));
+        g.save();
+        if (preview) g.globalAlpha = 0.72;
+        let centre = track(1);
+        path(track(-0.23), "#09232e28", 0.74);
+        path(track(-0.09), "#09232e34", 0.58);
+        let spans = Math.max(2, Math.round(len / 2.5));
+        for (let n = 1; n < spans; n++) {
+          let p = (n * len) / spans;
+          path([pt(p - 0.14, 0), pt(p + 0.14, 0)], "#576970", 0.26);
+          path([pt(p, 0), pt(p)], "#7e9699", 0.31);
+          path([pt(p - 0.06, 0), pt(p - 0.06)], "#cbd7d1", 0.09);
+        }
+        path(track(0.74), "#334d58", 0.69);
+        path(centre, "#fcfff5", 0.65);
+        path(centre, preview ? "#126e65" : "#27475b", 0.51);
+        for (let side of [-0.268, 0.268]) path(track(1, side), "#6ee0d1", 0.048);
+        g.setLineDash([0.18, 0.16]);
+        path(centre, "#fbfff4", 0.032);
+        g.setLineDash([]);
+        for (let end of [0, 1]) {
+          let s = end ? -1 : 1,
+            p = end ? len : 0;
+          let [x, y] = pt(p);
+          dot(x, y, 0.345, "#f7fff0");
+          dot(x, y, 0.274, "#1d646c");
+          dot(x, y, 0.143, "#9ff8d8");
+          for (let i = 0; i < 2; i++) {
+            let z = p + s * (0.54 + i * 0.19);
+            path([pt(z, 1, -0.12), pt(z + s * 0.09), pt(z, 1, 0.12)], "#eefff7", 0.047);
+          }
+        }
+        g.restore();
+      }
       function traffic(dt) {
         let grid = new Map(),
           locks = new Map(),
@@ -1162,6 +1321,11 @@
           if (expandBusiness(color)) {
             S.nextShop = S.t + (S.shops.length === 2 ? 28 : Math.max(30, 40 - S.week));
             tone(392, 0.35);
+            if (autoBuild) {
+              enterBuild();
+              focusNew(S.shops.at(-1));
+              return;
+            }
           } else S.nextShop = S.t + 6;
         }
         if (S.t >= S.nextHome && !drag) {
@@ -1477,6 +1641,7 @@
               linePoint(a, b, 0.44, 0.56, "#ffffff8c", 0.035);
             continue;
           }
+          if (t === "fast") continue;
           if (t === "tunnel") {
             ctx.setLineDash([0.09, 0.16]);
             line(a, b, ink, 0.092);
@@ -1493,11 +1658,6 @@
           ctx.setLineDash([0.16, 0.19]);
           line(a, b, "#ffffff99", 0.036);
           ctx.setLineDash([]);
-          if (t === "fast")
-            for (let n of [a, b]) {
-              dot(X(n), Y(n), 0.29, paper);
-              dot(X(n), Y(n), 0.2, asphalt);
-            }
         }
         for (let k in S.junction)
           if (S.junction[k] === "ring") {
@@ -1513,6 +1673,7 @@
         path([pt(l), pt(h)], c, w);
       }
       function pop(d) {
+        if (planning) return 1;
         let t = clamp((S.t - d.born) / 0.45, 0, 1);
         return d.born === 0 ? 1 : 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
       }
@@ -1526,14 +1687,6 @@
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.drawImage(base, 0, 0);
         frame(g);
-        for (let k in S.junction)
-          if (S.junction[k] === "light") {
-            local(+k);
-            box(-0.22, -0.38, 0.44, 0.76, 0.16, "#132c38");
-            dot(0, -0.16, 0.118, green(+k, true) ? "#62f5a1" : "#fb6152");
-            dot(0, 0.16, 0.118, green(+k, false) ? "#62f5a1" : "#fb6152");
-            g.restore();
-          }
         for (let d of S.shops) {
           let c = colors[d.color],
             height = d.big ? 2.82 : 1.82;
@@ -1560,35 +1713,6 @@
           box(-0.14, -0.26, 0.28, 0.09, 0.04, c);
           box(-0.43, 0.015, 0.86, 0.047, 0, c);
           box(-0.07, -0.04, 0.14, 0.15, 0.03, c);
-          let px = w / 2 - 0.22;
-          if (d.pins) {
-            let r = Math.max(0.365, 13 / zoom);
-            g.save();
-            g.translate(px, -0.58);
-            g.scale(r, r);
-            path(
-              [
-                [-0.65, 0.55],
-                [0, 1.35],
-                [0.65, 0.55],
-              ],
-              "#18373e",
-              0,
-              true,
-            );
-            dot(0, 0, 1, "#18373e");
-            txt(d.pins, 0, 0, 1.13, "white");
-            if (d.alarm) {
-              g.beginPath();
-              g.arc(0, 0, 1.15, -Math.PI / 2, Math.PI * (1.5 - d.alarm / 12));
-              g.strokeStyle = "#ff452d";
-              g.lineWidth = 0.25;
-              g.stroke();
-              box(-1, 1.33, 2, 1.31, 0.45, "#ae3025");
-              txt(Math.ceil(24 - d.alarm), 0, 1.98, 1.04, "#fff");
-            }
-            g.restore();
-          }
           g.restore();
           local(d.a + N);
           dot(0, 0, 0.285, c);
@@ -1624,30 +1748,113 @@
           for (let i = 0; i < n; i++) box(-0.24 + i * 0.28, -0.245, 0.19, 0.12, 0.04, "white");
           g.restore();
         }
-        for (let c of S.cars) {
-          let s = segment(c),
-            [x, y] = pos(c, s);
-          if (s.type === "tunnel" && c.p > 0.25 && c.p < s.len - 0.25) continue;
+
+        function car(c, s) {
+          let [x, y] = pos(c, s),
+            angle = c.angle ?? Math.atan2(s.dy, s.dx);
+          if (s.type === "tunnel" && c.p > 0.25 && c.p < s.len - 0.25) return;
+          if (s.type === "fast") {
+            let [u, v] = lift(s.a, s.b, c.p),
+              [u1, v1] = lift(s.a, s.b, c.p + 0.025);
+            x += u;
+            y += v;
+            angle = Math.atan2(s.dy + (v1 - v) * 40, s.dx + (u1 - u) * 40);
+          }
           g.save();
           g.translate(x, y);
-          g.rotate(c.angle ?? Math.atan2(s.dy, s.dx));
+          g.rotate(angle);
           box(-0.192, -0.111, 0.384, 0.222, 0.065, "white");
           box(-0.17, -0.094, 0.34, 0.188, 0.05, colors[c.color]);
           box(0.018, -0.077, 0.066, 0.154, 0.02, "#1b3842");
           g.restore();
         }
+        let elevated = [];
+        for (let c of S.cars) {
+          let s = segment(c);
+          if (s.type === "fast") elevated.push([c, s]);
+          else car(c, s);
+        }
+        for (let k in S.junction) if (S.junction[k] === "light") signals(+k);
+        for (let k in S.net)
+          if (S.net[k] === "fast") {
+            let [a, b] = k.split("_").map(Number);
+            drawDeck(a, b);
+            for (let [c, s] of elevated) if (s.k === k) car(c, s);
+          }
+        // Demand and deadlines remain visible above elevated roads.
+        for (let d of S.shops)
+          if (d.pins) {
+            let height = d.big ? 2.82 : 1.82,
+              w = land ? height - 0.22 : 2.64;
+            local(d.a, pop(d));
+            g.translate(0, 0.5 - height / 2);
+            if (land) g.rotate(-Math.PI / 2);
+            let px = w / 2 - 0.22;
+            if (d.pins) {
+              let r = Math.max(0.365, 13 / zoom);
+              g.save();
+              g.translate(px, -0.58);
+              g.scale(r, r);
+              path(
+                [
+                  [-0.65, 0.55],
+                  [0, 1.35],
+                  [0.65, 0.55],
+                ],
+                "#18373e",
+                0,
+                true,
+              );
+              dot(0, 0, 1, "#18373e");
+              txt(d.pins, 0, 0, 1.13, "white");
+              if (d.alarm) {
+                g.beginPath();
+                g.arc(0, 0, 1.15, -Math.PI / 2, Math.PI * (1.5 - d.alarm / 12));
+                g.strokeStyle = "#ff452d";
+                g.lineWidth = 0.25;
+                g.stroke();
+                box(-1, 1.33, 2, 1.31, 0.45, "#ae3025");
+                txt(Math.ceil(24 - d.alarm), 0, 1.98, 1.04, "#fff");
+              }
+              g.restore();
+            }
+            g.restore();
+          }
         for (let f of fx) {
           local(f.a, 1, true);
           g.globalAlpha = 1 - (S.t - f.t) / 0.55;
           txt("+1", 0, -0.45 - (S.t - f.t) * 1.6, 0.54, "white");
           g.restore();
         }
+        if (mode === "move") {
+          for (let k in S.junction) {
+            g.beginPath();
+            g.arc(X(+k), Y(+k), 0.73, 0, Math.PI * 2);
+            g.strokeStyle = "#00af8b";
+            g.lineWidth = 0.067;
+            g.stroke();
+          }
+          for (let k in S.net)
+            if (S.net[k] !== "road")
+              for (let n of k.split("_").map(Number)) {
+                g.beginPath();
+                g.arc(X(n), Y(n), 0.43, 0, Math.PI * 2);
+                g.strokeStyle = "#00af8b";
+                g.lineWidth = 0.073;
+                g.stroke();
+              }
+        }
         if (origin != null) dot(X(origin), Y(origin), 0.39, "#ffa33ec9");
         if (drag && inside(drag.last)) {
           let a = drag.last;
-          if (isSpan(mode)) showSpan(a);
+          if (mode === "move") {
+            if (drag.item?.type === "fast" && drag.pair) drawDeck(drag.pair.u, drag.pair.v, true);
+            else if (drag.pair?.u != null) showSpan(a);
+            else dot(X(a), Y(a), 0.44, drag.pair ? "#00b37fa8" : "#ff704590");
+          } else if (isSpan(mode)) showSpan(a);
           else dot(X(a), Y(a), 0.49, mode === "erase" ? "#ff725a70" : "#1da99755");
-          if (origin != null) line(origin, a, "#f9a449", 0.15);
+          let ramp = origin ?? drag.ramp;
+          if (ramp != null && a !== ramp) drawDeck(ramp, a, true);
           // Precision loupe for dense maps, clear of the drawing finger.
           if (zoom < 30 || isSpan(mode)) {
             let [u, v] = xy(X(a), Y(a)),
@@ -1705,6 +1912,11 @@
         return JSON.stringify([S.net, S.junction, S.stock, S.roads]);
       }
       function change() {
+        if (planning) {
+          // Replay edits from the paused positions so temporary breaks do not cancel trips.
+          S.planCars ??= JSON.parse(JSON.stringify(S.cars));
+          S.cars = JSON.parse(JSON.stringify(S.planCars));
+        }
         repair();
         dirty = true;
         hud(true);
@@ -1968,6 +2180,62 @@
             notice("Maak een kruispunt op een rasterpunt");
         }
       }
+
+      // Relocation keeps the current object intact until a valid drop.
+      function movable(a) {
+        if (S.junction[a]) return { type: S.junction[a], node: a };
+        let nearby = (adj.get(a) || []).filter((e) => e.type !== "road");
+        let link = nearby.find((e) => e.type === "fast") || nearby[0];
+        if (link) return { type: link.type, k: link.k, node: a, other: link.v };
+        for (let [k, type] of Object.entries(S.net)) {
+          if (!isSpan(type)) continue;
+          let [u, v] = k.split("_").map(Number);
+          if (dist(u, a) + dist(a, v) - dist(u, v) < 0.01) return { type, k, node: u, other: v };
+        }
+        return null;
+      }
+      function moveTarget(item, a) {
+        if (!item || !inside(a)) return null;
+        if (isSpan(item.type)) return spanAt(a, item.type);
+        if (item.type === "fast") {
+          if (
+            a === item.node ||
+            dist(a, item.other) < 2 ||
+            S.net[edge(a, item.other)] ||
+            !adj.get(a)?.some((e) => e.type !== "fast")
+          )
+            return null;
+          return { u: item.other, v: a };
+        }
+        if ((adj.get(a)?.length || 0) < 3 || S.junction[a] || ports.has(a) || S.homes.some((h) => h.a === a))
+          return null;
+        return { node: a };
+      }
+      function movePart() {
+        let { item, pair } = drag;
+        if (!item) {
+          notice("Pak een brug, tunnel, kruispunt of snelwegoprit.");
+          return;
+        }
+        if (!pair) {
+          notice("Ongeldige plek · onderdeel blijft staan");
+          return;
+        }
+        if (item.k) {
+          delete S.net[item.k];
+          S.net[edge(pair.u, pair.v)] = item.type;
+          rebuild();
+          for (let k in S.junction)
+            if ((adj.get(+k)?.length || 0) < 3) {
+              S.stock[S.junction[k]]++;
+              delete S.junction[k];
+            }
+        } else {
+          delete S.junction[item.node];
+          S.junction[pair.node] = item.type;
+        }
+        change();
+      }
       function begin(e, tool) {
         if (drag || modal || e.button > 0) return;
         if (tool) {
@@ -1995,6 +2263,9 @@
           seen: new Set(),
           start: tool ? null : a,
         };
+        if (mode === "fast" && !tool && origin === null && adj.get(a)?.some((e) => e.type !== "fast"))
+          drag.ramp = a;
+        if (mode === "move") drag.item = movable(a);
         if (isSpan(mode)) drag.pair = spanAt(a, mode);
       }
       function move(e) {
@@ -2007,6 +2278,10 @@
         }
         if (a === b) return;
         drag.last = b;
+        if (mode === "move") {
+          drag.pair = moveTarget(drag.item, b);
+          return;
+        }
         if (isSpan(mode)) {
           drag.pair = spanAt(b, mode, drag.start);
           if (inside(b)) $("note").hidden = true;
@@ -2028,12 +2303,18 @@
         if (!drag || (e && e.pointerId !== drag.id)) return;
         if (e?.type === "pointerup") {
           move(e);
-          if (labels[mode] && inside(drag.last)) place(drag.last, mode);
+          if (mode === "fast" && drag.ramp != null && inside(drag.last) && drag.ramp !== drag.last)
+            origin = drag.ramp;
+          if (mode === "move") movePart();
+          else if (labels[mode] && inside(drag.last)) place(drag.last, mode);
         }
         let before = drag.before;
         drag = null;
         if (snapshot() !== before) {
-          undo = [before];
+          if (planning) {
+            undo.push(before);
+            if (undo.length > 40) undo.shift();
+          } else undo = [before];
           tone(350, 0.09);
           save();
         }
@@ -2120,7 +2401,19 @@
       };
       $("pause").onclick = () => {
         finishDrag();
+        if (planning) {
+          closePanel();
+          save();
+        } else enterBuild();
+      };
+      $("menu").onclick = () => {
+        finishDrag();
         panel("pause");
+      };
+      $("moveTool").onclick = () => {
+        if (drag) return;
+        setMode(mode === "move" ? "road" : "move");
+        if (mode === "move") notice("Sleep een onderdeel of het uiteinde van een snelweg.");
       };
       $("sound").onclick = () => {
         sound = !sound;
@@ -2150,9 +2443,14 @@
               ? "Spits " + Math.ceil(peak.remaining)
               : "Spits"
             : (S.daily ? "Dag · " : "Week ") + S.week;
+        if (planning) label = "Bouwpauze";
         if ($("week").textContent !== label) $("week").textContent = label;
         $("week").classList.toggle("hot", !!alert || !!peak);
         if (!full) return;
+        document.body.classList.toggle("planning", planning);
+        $("pause").innerHTML = icon(planning ? "play" : "pause");
+        $("pause").setAttribute("aria-label", planning ? "Verder spelen" : "Pauze en bouwen");
+        $("moveTool").classList.toggle("on", mode === "move");
         $("sound").innerHTML = icon(sound ? "sound" : "mute");
         $("one").classList.toggle("on", speed === 1);
         $("two").classList.toggle("on", speed === 2);
@@ -2169,7 +2467,37 @@
         if (S.daily && S.score > read("d" + S.seed, 0)) write("d" + S.seed, S.score);
         write("game", S);
       }
+      function focusNew(d) {
+        if (factor > 1) {
+          let [u, v] = xy(X(d.a), Y(d.a));
+          panX = -u * zoom;
+          panY = -v * zoom;
+          boundCamera();
+        }
+      }
+      function enterBuild() {
+        if (S.over || S.choice) return;
+        finishDrag();
+        fingers.clear();
+        pinch = null;
+        modal = "";
+        $("veil").hidden = true;
+        if (!planning) undo = undo.slice(-1);
+        paused = planning = true;
+        dirty = true;
+        setMode("road");
+        save();
+      }
       function closePanel() {
+        if (planning || S.planCars) {
+          planning = false;
+          delete S.planCars;
+          mode = "road";
+          origin = null;
+          undo = undo.slice(-1);
+          $("note").hidden = true;
+        }
+
         modal = "";
         $("veil").hidden = true;
         paused = false;
@@ -2205,13 +2533,14 @@
           );
           para("③ Kies een brug of tunnel en tik op water of berg. Verschuif en zoom met twee vingers.");
           para(
-            "④ Het omrande bedrijf krijgt spitsdrukte. Kies elke week tussen meer wegen en een sterkere upgrade.",
+            "④ Pauzeer om te bouwen of te verplaatsen. In Menu kun je auto-pauze bij nieuwe bedrijven aanzetten.",
           );
           btn(
             read("tips", false) ? "Verder" : "Begin met tekenen",
             () => {
               write("tips", true);
-              closePanel();
+              if (planning) enterBuild();
+              else closePanel();
               tone(440);
             },
             true,
@@ -2259,6 +2588,14 @@
               true,
             );
           else btn("Zelfde kaart", () => start(S.daily, S.seed), true);
+          if (type !== "over") {
+            btn("Bouwen in pauze", enterBuild);
+            btn("Nieuw bedrijf · " + (autoBuild ? "auto-pauze aan" : "auto-pauze uit"), () => {
+              autoBuild = !autoBuild;
+              write("autoBuild", autoBuild);
+              panel("pause");
+            });
+          }
           function fresh(d) {
             save();
             if (S.over || S.t < 1) start(d);
@@ -2298,7 +2635,7 @@
       } else statusText("Open via HTTPS voor offline installatie");
       function suspend() {
         finishDrag();
-        if (!modal) panel("pause");
+        if (!modal) enterBuild();
         save();
         audio?.suspend();
       }
@@ -2344,7 +2681,8 @@
         }
         rebuild();
         hud(true);
-        panel(S.over ? "over" : S.choice ? "week" : read("tips", false) ? "pause" : "tips");
+        if (S.planCars && !S.over && !S.choice) enterBuild();
+        else panel(S.over ? "over" : S.choice ? "week" : read("tips", false) ? "pause" : "tips");
       } else {
         start();
         if (!read("tips", false)) panel("tips");
@@ -2366,7 +2704,7 @@
             saved = now;
           }
         } else acc = 0;
-        if (!paused || dirty) paint();
+        if (!paused || dirty || (planning && !modal)) paint();
         requestAnimationFrame(loop);
       }
       requestAnimationFrame(loop);
