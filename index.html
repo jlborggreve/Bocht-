@@ -1,0 +1,1854 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Bocht" />
+    <meta name="theme-color" content="#f5f3e8" media="(prefers-color-scheme:light)" />
+    <meta name="theme-color" content="#172b30" media="(prefers-color-scheme:dark)" />
+    <link rel="manifest" href="manifest.json" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="icon" href="apple-touch-icon.png" />
+    <title>Bocht</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      :root {
+        --bg: #f5f3e8;
+        --ink: #193c40;
+        --paper: #fffef8;
+        --low: #e9eee5;
+        --muted: #526963;
+        --accent: #ff684b;
+        --mint: #b9eed1;
+        color-scheme: light dark;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #172b30;
+          --ink: #f7f5e6;
+          --paper: #233d41;
+          --low: #314e51;
+          --muted: #b6ceca;
+          --mint: #26655d;
+        }
+      }
+      html,
+      body {
+        position: fixed;
+        inset: 0;
+        margin: 0;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          600 14px -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          sans-serif;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        padding: max(8px, env(safe-area-inset-top)) env(safe-area-inset-right)
+          max(8px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      main {
+        flex: 1;
+        position: relative;
+        min-height: 0;
+        overflow: hidden;
+      }
+      header,
+      footer,
+      .row,
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      header,
+      footer {
+        margin: auto;
+        width: min(100%, 630px);
+        padding: 0 10px;
+        flex-shrink: 0;
+      }
+      button {
+        color: inherit;
+        background: var(--low);
+        font: inherit;
+        min-width: 44px;
+        min-height: 44px;
+        border: none;
+        border-radius: 16px;
+        cursor: pointer;
+        padding: 0 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      button:active {
+        transform: scale(0.94);
+      }
+      button.on,
+      .primary {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      svg {
+        width: 24px;
+        height: 24px;
+        flex: none;
+      }
+      nav {
+        background: var(--paper);
+        border-radius: 20px;
+        padding: 3px;
+      }
+      nav button {
+        background: transparent;
+        padding: 0;
+      }
+      #stat {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 25px;
+        font-weight: 800;
+        letter-spacing: -1px;
+      }
+      #stat svg {
+        color: var(--accent);
+        width: 29px;
+        height: 32px;
+      }
+      #week {
+        font-size: 12px;
+        line-height: 20px;
+      }
+      #track {
+        height: 5px;
+        width: 62px;
+        background: #82958d40;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      #bar {
+        height: 100%;
+        background: var(--accent);
+        transform-origin: left;
+      }
+      footer {
+        flex-direction: column;
+        gap: 8px;
+      }
+      .row {
+        width: 100%;
+        gap: 5px;
+      }
+      #road {
+        font-size: 16px;
+        padding: 0 15px;
+      }
+      #tip {
+        font-size: 12px;
+        text-align: center;
+        color: var(--muted);
+        flex: 1;
+      }
+      #tools {
+        display: flex;
+        width: 100%;
+        background: var(--paper);
+        border-radius: 24px;
+        padding: 6px;
+        box-shadow: 0 4px 14px #1436390d;
+      }
+      #tools button {
+        background: transparent;
+        flex: 1;
+        flex-direction: column;
+        font-size: 11px;
+        padding: 7px 0;
+        gap: 3px;
+        position: relative;
+      }
+      #tools button.on {
+        color: var(--ink);
+        background: var(--mint);
+      }
+      #tools b {
+        position: absolute;
+        top: 0;
+        left: calc(50% + 6px);
+        background: var(--mint);
+        border-radius: 10px;
+        font-size: 11px;
+        min-width: 17px;
+        line-height: 17px;
+      }
+      #tools .empty {
+        color: var(--muted);
+      }
+      #tools .empty b {
+        background: var(--low);
+      }
+      #note {
+        position: absolute;
+        left: 50%;
+        bottom: 8px;
+        transform: translateX(-50%);
+        background: var(--ink);
+        color: var(--paper);
+        padding: 11px 16px;
+        border-radius: 19px;
+        width: max-content;
+        max-width: 92%;
+        font-size: 13px;
+        pointer-events: none;
+      }
+      #veil {
+        position: absolute;
+        inset: 0;
+        background: #0d302f45;
+        display: grid;
+        place-items: center;
+        z-index: 2;
+        padding: 8px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      article {
+        background: var(--paper);
+        padding: 24px;
+        border-radius: 30px;
+        width: min(365px, 100%);
+        box-shadow: 0 14px 60px #102e3030;
+      }
+      h1 {
+        font-size: 32px;
+        line-height: 1.04;
+        letter-spacing: -1.3px;
+        margin: 9px 0 16px;
+      }
+      small {
+        font-size: 11px;
+        letter-spacing: 1.5px;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      p {
+        font-weight: 500;
+        line-height: 1.45;
+        margin: 10px 0;
+      }
+      article button {
+        margin-top: 8px;
+        width: 100%;
+      }
+      article svg {
+        vertical-align: middle;
+      }
+      #brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 20px;
+        letter-spacing: -1px;
+        font-weight: 850;
+        margin-bottom: 12px;
+      }
+      #brand img {
+        border-radius: 10px;
+        width: 36px;
+      }
+      #status {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin: 12px 0 0;
+        text-align: center;
+      }
+      @media (max-height: 520px) and (orientation: landscape) {
+        body {
+          flex-direction: row;
+        }
+        header,
+        footer {
+          width: 104px;
+          height: 100%;
+          flex-direction: column;
+          padding: 4px;
+          justify-content: space-evenly;
+        }
+        main {
+          min-width: 0;
+        }
+        nav,
+        .row {
+          flex-wrap: wrap;
+        }
+        #tip {
+          display: none;
+        }
+        #road {
+          width: 100%;
+        }
+        #tools {
+          position: absolute;
+          bottom: 0;
+          left: 50%;
+          transform: translateX(-50%);
+          width: min(380px, 58%);
+          padding: 2px;
+        }
+        #tools button {
+          padding: 3px 0;
+        }
+        main {
+          margin-bottom: 54px;
+        }
+        article {
+          width: min(560px, 96%);
+          padding: 14px 22px;
+        }
+        article button {
+          width: 49%;
+          margin-right: 1%;
+        }
+        h1,
+        p,
+        #brand {
+          margin: 4px 0;
+        }
+        h1 {
+          font-size: 24px;
+        }
+      }
+      @media (max-width: 355px) {
+        header {
+          padding: 0 3px;
+        }
+        #track {
+          width: 49px;
+        }
+        #stat {
+          font-size: 18px;
+          gap: 0;
+        }
+        #tip {
+          font-size: 10px;
+        }
+      }
+      @media (max-height: 380px) {
+        article {
+          font-size: 13px;
+          padding: 8px 14px;
+        }
+        article #brand {
+          display: none;
+        }
+        #status {
+          margin-top: 5px;
+        }
+        article button {
+          margin-top: 4px;
+        }
+      }
+      @media (max-height: 620px) and (orientation: portrait) {
+        article {
+          padding: 14px;
+          font-size: 13px;
+        }
+        article #brand {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div id="stat"><span id="logo"></span><span id="score">0</span></div>
+      <div>
+        <div id="week"></div>
+        <div id="track"><div id="bar"></div></div>
+      </div>
+      <nav>
+        <button id="pause" aria-label="Pauze"></button><button id="one" class="on">1×</button
+        ><button id="two">2×</button><button id="sound" aria-label="Geluid"></button>
+      </nav>
+    </header>
+    <main>
+      <canvas id="map"></canvas>
+      <div hidden id="note"></div>
+    </main>
+    <footer>
+      <div class="row">
+        <button id="road"></button><span id="tip"></span><button id="erase" aria-label="Gum"></button
+        ><button id="undo" aria-label="Ongedaan maken"></button>
+      </div>
+      <div id="tools"></div>
+    </footer>
+    <div id="veil" hidden><article id="panel"></article></div>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id),
+        canvas = $("map"),
+        g = canvas.getContext("2d");
+      const paths = {
+        logo: "M5 19V9a5 5 0 0 1 10 0v7a3 3 0 0 0 6 0V5",
+        pause: "M8 6v12M16 6v12",
+        play: "M7 5l11 7-11 7z",
+        sound: "M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12",
+        mute: "M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5",
+        road: "M7 3 3 21M17 3l4 18M12 5v3m0 5v5",
+        erase: "M3 14 14 3l7 7-10 11H9zM8 9l7 7M10 21h11",
+        undo: "M9 5 3 11l6 6M4 11h10q7 0 7 8",
+        bridge: "M2 14h20M6 19V5m12 14V5M2 10l4-4q6 10 12 0l4 4",
+        tunnel: "M3 20V12a9 9 0 0 1 18 0v8h-4v-8a5 5 0 0 0-10 0v8z",
+        ring: "M12 4a8 8 0 1 0 8 8M9 1l4 3-4 3M4 12H1m11 8v3m-3-11a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+        light: "M7 5q0-2 2-2h6q2 0 2 2v12q0 2-2 2H9q-2 0-2-2zM12 7h.1M12 11h.1M12 15h.1M12 19v3",
+        fast: "M5 21 9 3m10 18L15 3M2 9h20M4 9v4m16-4v4M12 13v2m0 4v2",
+      };
+      const icon = (k) =>
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' +
+        (["pause", "logo"].includes(k) ? 3.6 : 2) +
+        '" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+        paths[k] +
+        '"/></svg>';
+      for (let k of ["logo", "pause", "erase", "undo"]) $(k).innerHTML = icon(k);
+      const labels = {
+          bridge: "Brug",
+          tunnel: "Tunnel",
+          ring: "Rotonde",
+          light: "Stoplicht",
+          fast: "Snelweg",
+        },
+        keys = Object.keys(labels);
+      const help = {
+        bridge: "Sleep op water tussen twee oevers",
+        tunnel: "Sleep op een heuvel tussen twee vlakke tegels",
+        ring: "Plaats op een kruispunt met minstens 3 wegen",
+        light: "Plaats op een kruispunt met minstens 3 wegen",
+        fast: "Sleep naar een weg en tik dan op de tweede weg",
+        erase: "Veeg over wegen om te wissen",
+        road: "Verbind huis en ingang",
+      };
+      const prefix = "bocht.1." + new URL(".", location.href).pathname;
+      function read(k, d) {
+        try {
+          return JSON.parse(localStorage.getItem(prefix + k)) ?? d;
+        } catch {
+          return d;
+        }
+      }
+      function write(k, v) {
+        try {
+          localStorage.setItem(prefix + k, JSON.stringify(v));
+        } catch {
+          notice("Opslaan lukt niet. Controleer je opslagruimte.");
+        }
+      }
+      let S = read("game", null),
+        audio,
+        sound = read("sound", true),
+        speed = read("speed", 1),
+        paused = false,
+        modal = "",
+        offline = "Offlinebestanden laden…",
+        timer;
+      function notice(t) {
+        $("note").textContent = t;
+        $("note").hidden = false;
+        clearTimeout(timer);
+        timer = setTimeout(() => ($("note").hidden = true), 2400);
+      }
+      function unlock() {
+        if (!sound) return;
+        try {
+          audio ??= new (window.AudioContext || window.webkitAudioContext)();
+          audio.resume();
+        } catch {}
+      }
+      document.addEventListener("pointerdown", unlock, { passive: true });
+      function tone(hz, len = 0.14) {
+        if (!audio || !sound || document.hidden) return;
+        let o = audio.createOscillator(),
+          v = audio.createGain(),
+          t = audio.currentTime;
+        o.frequency.value = hz;
+        o.connect(v);
+        v.connect(audio.destination);
+        v.gain.setValueAtTime(0.001, t);
+        v.gain.linearRampToValueAtTime(0.065, t + 0.012);
+        v.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.start();
+        o.stop(t + len);
+      }
+      const N = 35,
+        cell = (x, y) => (y + 17) * N + x + 17,
+        X = (a) => (a % N) - 17,
+        Y = (a) => Math.floor(a / N) - 17,
+        dist = (a, b) => Math.hypot(X(a) - X(b), Y(a) - Y(b)),
+        edge = (a, b) => (a < b ? a + "_" + b : b + "_" + a),
+        clamp = (v, l, h) => Math.max(l, Math.min(v, h)),
+        mix = (a, b, k) => a + (b - a) * k;
+      let adj,
+        blocked,
+        ports,
+        cache,
+        undo = [],
+        fx = [],
+        mode = "road",
+        origin = null,
+        drag = null,
+        loadMap = new Map();
+      const dateKey = () => {
+        let d = new Date();
+        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+      };
+      function rnd() {
+        S.rng = (Math.imul(S.rng, 1664525) + 1013904223) >>> 0;
+        return S.rng / 4294967296;
+      }
+      const pick = (a) => a[Math.floor(rnd() * a.length)],
+        inside = (a) => Math.abs(X(a)) <= S.w && Math.abs(Y(a)) <= S.h;
+      function start(
+        daily = false,
+        seed = daily ? dateKey() : crypto.getRandomValues(new Uint32Array(1))[0],
+      ) {
+        S = {
+          seed,
+          daily,
+          rng: seed,
+          t: 0,
+          week: 1,
+          w: 5,
+          h: 7,
+          score: 0,
+          roads: 26,
+          stock: { bridge: 1, tunnel: 1, ring: 0, light: 0, fast: 0 },
+          terrain: {},
+          net: {},
+          junction: {},
+          homes: [],
+          shops: [],
+          cars: [],
+          nextShop: 37,
+          nextHome: 19,
+          serial: 0,
+        };
+        undo = [];
+        fx = [];
+        drag = null;
+        mode = "road";
+        origin = null;
+        paused = false;
+        loadMap.clear();
+        for (let i = 0; i < 4; i++) rnd();
+        let offset = rnd() * 6,
+          side = rnd() < 0.5 ? 1 : -1;
+        S.side = side;
+        for (let y = -15; y <= 15; y++) {
+          let x = side * (2 + Math.round(0.85 * Math.sin(y * 0.46 + offset)));
+          S.terrain[cell(x, y)] = "water";
+        }
+        for (let [x, y, r] of [
+          [-4, -6, 1.3],
+          [4, 5, 1.5],
+          [-7, 3, 2],
+          [6, -8, 2],
+          [-1, 10, 1.7],
+        ]) {
+          let kind = y === 5 || x === -7 ? "water" : "hill";
+          x = x * side;
+          y += Math.floor(rnd() * 3) - 1;
+          for (let i = -2; i <= 2; i++)
+            for (let j = -2; j <= 2; j++)
+              if (Math.hypot(i, j) < r + rnd() * 0.4) S.terrain[cell(x + i, y + j)] ??= kind;
+        }
+        for (let x = -4; x <= 0; x++) for (let y = -4; y <= 4; y++) delete S.terrain[cell(x * side, y)];
+        rebuild();
+        addShop(0, cell(pick([-3, -2, -1]) * side, pick([-3, -2])));
+        addHome(0, cell(pick([-4, -3]) * side, pick([2, 3])));
+        addHome(0, cell(pick([-1, 0]) * side, pick([2, 4])));
+        S.shops[0].pins = 1;
+        S.shops[0].next = 9;
+        zoom = targetZoom();
+        closePanel();
+        save();
+      }
+      function footprint(a, big) {
+        let r = [];
+        for (let i = -1; i <= 1; i++) for (let j = 0; j < (big ? 3 : 2); j++) r.push(a + i - j * N);
+        return r;
+      }
+      function rebuild(reset = true) {
+        adj = new Map();
+        blocked = new Set();
+        ports = new Set();
+        if (reset) cache = new Map();
+        for (let d of S.shops) {
+          for (let a of footprint(d.a, d.big)) blocked.add(a);
+          ports.add(d.a + N);
+        }
+        for (let [k, type] of Object.entries(S.net)) {
+          let [a, b] = k.split("_").map(Number);
+          for (let [u, v] of [
+            [a, b],
+            [b, a],
+          ]) {
+            if (!adj.has(u)) adj.set(u, []);
+            adj.get(u).push({ v, k, type, len: dist(u, v) });
+          }
+        }
+      }
+      function free(a) {
+        return (
+          inside(a) &&
+          !S.terrain[a] &&
+          !blocked.has(a) &&
+          !ports.has(a) &&
+          !adj.has(a) &&
+          !S.homes.some((h) => h.a === a)
+        );
+      }
+      function options() {
+        let r = [];
+        for (let x = -S.w; x <= S.w; x++) for (let y = -S.h; y <= S.h; y++) r.push(cell(x, y));
+        return r;
+      }
+      function addHome(color, a) {
+        if (S.homes.length >= 46) return;
+        if (a == null) {
+          let dest = pick(S.shops.filter((d) => d.color === color)),
+            best = Infinity;
+          for (let b of options())
+            if (free(b)) {
+              let delta = dist(b, dest.a + N);
+              if (delta < 2 || S.homes.some((h) => dist(h.a, b) < 1.9)) continue;
+              let cost =
+                Math.abs(delta - 4) +
+                rnd() * 6 +
+                (Math.sign(X(b) - 2 * S.side) !== Math.sign(X(dest.a) - 2 * S.side) ? 3 : 0);
+              if (cost < best) {
+                best = cost;
+                a = b;
+              }
+            }
+        }
+        dirty = true;
+        if (a != null) S.homes.push({ color, a, n: rnd() < 0.48 ? 2 : 1, born: S.t });
+      }
+      function addShop(color, a) {
+        let big = S.week >= 4;
+        if (a == null) {
+          let choices = options().filter(
+            (b) =>
+              [...footprint(b, big), b + N, b + 2 * N].every(free) && S.shops.every((d) => dist(d.a, b) >= 4),
+          );
+          if (!choices.length) return false;
+          a = pick(choices);
+        }
+        dirty = true;
+        S.shops.push({ color, a, big, pins: 0, next: S.t + 5, born: S.t, alarm: 0 });
+        rebuild(false);
+        return true;
+      }
+      // A* in seconds. The fastest possible link bounds the heuristic.
+      const vmax = (t) => (t === "fast" ? 5.4 : 2.1);
+      function search(a, b, avoid) {
+        let open = new Set([a]),
+          cost = new Map([[a, 0]]),
+          prev = new Map(),
+          res = null;
+        while (open.size) {
+          let u,
+            min = Infinity;
+          for (let n of open) {
+            let f = cost.get(n) + dist(n, b) / 5.4;
+            if (f < min) {
+              u = n;
+              min = f;
+            }
+          }
+          if (u === b) {
+            let nodes = [b];
+            while (nodes[0] !== a) nodes.unshift(prev.get(nodes[0]));
+            let links = nodes.slice(1).map((v, i) => edge(nodes[i], v));
+            res = { nodes, links, base: cost.get(b) - links.reduce((n, k) => n + (avoid.has(k) ? 1 : 0), 0) };
+            break;
+          }
+          open.delete(u);
+          for (let { v, k, type, len } of adj.get(u) || []) {
+            let delay =
+              S.junction[v] === "light"
+                ? 0.65
+                : S.junction[v] === "ring"
+                  ? 0.07
+                  : adj.get(v).length > 2
+                    ? 0.24
+                    : 0;
+            let t = cost.get(u) + len / vmax(type) + delay + (avoid.has(k) ? 1 : 0);
+            if (t < (cost.get(v) ?? Infinity)) {
+              cost.set(v, t);
+              prev.set(v, u);
+              open.add(v);
+            }
+          }
+        }
+        return res;
+      }
+      // Cache candidate paths until an edit. Refresh only their traffic prices at dispatch.
+      function route(a, b) {
+        let id = a + ">" + b;
+        if (!cache.has(id)) {
+          let first = search(a, b, new Set()),
+            choices = first ? [first] : [];
+          if (first && first.nodes.some((n) => adj.get(n)?.length > 1)) {
+            let alt = search(a, b, new Set(first.links));
+            if (alt && alt.links.some((k) => !first.links.includes(k))) choices.push(alt);
+          }
+          cache.set(id, choices);
+        }
+        let best = null;
+        for (let r of cache.get(id)) {
+          r.cost = r.base + 0.38 * r.links.reduce((sum, k) => sum + (loadMap.get(k) || 0), 0);
+          if (!best || r.cost < best.cost) best = r;
+        }
+        return best;
+      }
+      function dispatch() {
+        if (S.cars.length >= 64) return;
+        let busy = {},
+          claimed = {};
+        for (let c of S.cars) {
+          busy[c.home] = (busy[c.home] || 0) + 1;
+          if (!c.back) claimed[c.dest] = (claimed[c.dest] || 0) + 1;
+        }
+        for (let d of [...S.shops].sort((a, b) => b.pins - a.pins)) {
+          if (d.pins <= (claimed[d.a] || 0)) continue;
+          let best,
+            home,
+            price = Infinity;
+          for (let h of S.homes)
+            if (h.color === d.color && (busy[h.a] || 0) < h.n) {
+              let r = route(h.a, d.a + N);
+              if (r && r.cost < price) {
+                best = r;
+                price = r.cost;
+                home = h.a;
+              }
+            }
+          if (best != null) {
+            S.cars.push({
+              id: ++S.serial,
+              home,
+              dest: d.a,
+              color: d.color,
+              path: best.nodes,
+              i: 0,
+              p: 0,
+              v: 0,
+              wait: 0,
+              back: false,
+              angle: null,
+            });
+            busy[home] = (busy[home] || 0) + 1;
+            if (S.cars.length >= 64) break;
+          }
+        }
+      }
+      function segment(c) {
+        let a = c.path[c.i],
+          b = c.path[c.i + 1],
+          k = edge(a, b),
+          len = dist(a, b),
+          dx = (X(b) - X(a)) / len,
+          dy = (Y(b) - Y(a)) / len;
+        return { a, b, k, len, dx, dy, type: S.net[k] };
+      }
+      function pos(c, s = segment(c)) {
+        let { a, b, len, dx, dy } = s,
+          u = c.p / len;
+        let x = mix(X(a), X(b), u),
+          y = mix(Y(a), Y(b), u);
+        // Blend incoming and outgoing lane centres at a turn.
+        let ox = -dy * 0.124,
+          oy = dx * 0.124;
+        let entering = c.p < 0.4,
+          node = entering ? a : b,
+          other = c.path[c.i + (entering ? -1 : 2)],
+          gap = entering ? c.p : len - c.p;
+        if (gap < 0.4 && other != null) {
+          let sign = entering ? -1 : 1,
+            ax = (sign * (X(other) - X(node))) / dist(node, other),
+            ay = (sign * (Y(other) - Y(node))) / dist(node, other);
+          let f = (1 - gap / 0.4) ** 2 * 0.5;
+          if (S.junction[node] === "ring") {
+            let from = entering ? other : a,
+              to = entering ? b : other;
+            let t = Math.atan2(Y(from) - Y(node), X(from) - X(node)),
+              end = Math.atan2(Y(to) - Y(node), X(to) - X(node));
+            let travel = (t - end + Math.PI * 2) % (2 * Math.PI),
+              k = (0.4 + (entering ? gap : -gap)) / 0.8;
+            let angle = t - travel * k;
+            return [
+              X(node) + Math.cos(angle) * 0.4 + ox * Math.abs(2 * k - 1),
+              Y(node) + Math.sin(angle) * 0.4 + oy * Math.abs(2 * k - 1),
+            ];
+          }
+          ox += (-ay * 0.124 - ox) * f + sign * (ax - dx) * 0.2 * f;
+          oy += (ax * 0.124 - oy) * f + sign * (ay - dy) * 0.2 * f;
+        }
+        return [x + ox, y + oy];
+      }
+      const green = (a, vertical) => (Math.floor((S.t + (a % 4)) / 3) % 2 === 0) === vertical;
+      function traffic(dt) {
+        let grid = new Map(),
+          locks = new Map(),
+          front = new Map(),
+          remove = new Set();
+        loadMap.clear();
+        let data = S.cars.map((c) => {
+          let s = segment(c),
+            [x, y] = pos(c, s),
+            key = cell(Math.floor(x), Math.floor(y));
+          if (!grid.has(key)) grid.set(key, []);
+          let z = { c, s, x, y, key };
+          grid.get(key).push(z);
+          if (!front.has(s.a + ">" + s.b) || front.get(s.a + ">" + s.b).p < c.p)
+            front.set(s.a + ">" + s.b, c);
+          loadMap.set(s.k, (loadMap.get(s.k) || 0) + 1);
+          if (c.p < (S.junction[s.a] === "ring" ? 0.61 : 0.41) && c.i > 0) locks.set(s.a, c.id);
+          if (s.len - c.p < (S.junction[s.b] === "ring" ? 0.71 : 0.41)) locks.set(s.b, c.id);
+          return z;
+        });
+        data.sort((a, b) => b.c.wait - a.c.wait || a.c.id - b.c.id);
+        for (let { c, s, x, y, key } of data) {
+          let { a, b, dx, dy, len, type } = s,
+            left = len - c.p,
+            limit = vmax(type),
+            target = limit;
+          let junction = (adj.get(b)?.length || 0) > 2,
+            kind = S.junction[b];
+          if (junction && left < 0.97 && front.get(a + ">" + b) === c) {
+            let threshold = kind === "ring" ? 0.71 : 0.41;
+            let red = kind === "light" && !green(b, Math.abs(dy) > 0.7);
+            if (left >= threshold && (red || (locks.has(b) && locks.get(b) !== c.id)))
+              target = Math.min(target, Math.max(0, (left - threshold - 0.06) * 7));
+            else {
+              locks.set(b, c.id);
+              target = Math.min(target, kind === "ring" ? 1.65 : 1.35);
+            }
+          }
+          for (let i = -1; i <= 1; i++)
+            for (let j = -1; j <= 1; j++)
+              for (let z of grid.get(key + i + j * N) || []) {
+                if (z.c === c) continue;
+                let same = s.k === z.s.k && a === z.s.a,
+                  forward = (z.x - x) * dx + (z.y - y) * dy;
+                if (
+                  !same &&
+                  (type === "fast" || z.s.type === "fast" || type === "tunnel" || z.s.type === "tunnel")
+                )
+                  continue;
+                if (same) forward = z.c.p - c.p;
+                if (forward < 0 || (forward === 0 && z.c.id > c.id) || forward > 1.3) continue;
+                if (
+                  !same &&
+                  (Math.abs((z.y - y) * dx - (z.x - x) * dy) > 0.185 || dx * z.s.dx + dy * z.s.dy < -0.7)
+                )
+                  continue;
+                if (
+                  !same &&
+                  ((locks.get(b) === c.id && z.s.a !== b) || (locks.get(a) === c.id && z.s.b === a))
+                )
+                  continue;
+                target = Math.min(target, Math.max(0, (forward - 0.42) * 6));
+              }
+          c.v = clamp(target, Math.max(0, c.v - 19 * dt), c.v + 5 * dt);
+          if (target === 0) c.v = 0;
+          c.wait = c.v < 0.075 ? c.wait + dt : 0;
+          // Tow a stalled car back to its own garage. Uncollected demand remains.
+          if (c.wait > 8 || !type) {
+            remove.add(c);
+            continue;
+          }
+          c.p += dt * c.v;
+          if (c.p >= len) {
+            c.p -= len;
+            c.i++;
+            if (c.i === c.path.length - 1) {
+              if (c.back) {
+                S.score++;
+                remove.add(c);
+                tone(659, 0.1);
+              } else {
+                let d = S.shops.find((d) => d.a === c.dest);
+                d.pins--;
+                if (d.pins < 6) d.alarm = 0;
+                fx.push({ a: d.a, t: S.t, color: d.color });
+                tone(493);
+                let r = route(b, c.home);
+                if (!r) {
+                  remove.add(c);
+                  continue;
+                }
+                c.back = true;
+                c.path = r.nodes;
+                c.i = 0;
+                c.p = 0;
+                c.v = 0;
+                c.angle = null;
+              }
+            }
+          }
+          if (!remove.has(c)) {
+            let [nx, ny] = pos(c);
+            if (Math.hypot(nx - x, ny - y) > 0.0001) {
+              let ang = Math.atan2(ny - y, nx - x);
+              c.angle ??= ang;
+              c.angle += Math.atan2(Math.sin(ang - c.angle), Math.cos(ang - c.angle)) * 0.42;
+            }
+          }
+        }
+        if (remove.size) S.cars = S.cars.filter((c) => !remove.has(c));
+      }
+      function repair() {
+        rebuild();
+        S.cars = S.cars.filter((c) => {
+          let s = segment(c);
+          if (!s.type) return false;
+          let end = c.back ? c.home : c.dest + N,
+            r = route(s.b, end);
+          if (!r) return false;
+          c.path = [s.a, ...r.nodes];
+          c.i = 0;
+          return true;
+        });
+      }
+      const step = 1 / 60;
+      function tick() {
+        S.t += step;
+        if (S.t + 1e-8 >= 60 * S.week) {
+          finishDrag();
+          S.week++;
+          S.w = Math.min(9, S.w + 1);
+          S.h = Math.min(12, S.h + 1);
+          S.roads += 18;
+          let first = pick(keys);
+          S.choice = [first, pick(keys.filter((k) => k !== first))];
+          tone(784, 0.4);
+          panel("week");
+          save();
+          return;
+        }
+        if (S.t >= S.nextShop && S.shops.length < 13 && (!drag || S.t - S.nextShop > 2)) {
+          let color = S.shops.length % 5;
+          if (addShop(color)) {
+            addHome(color);
+            S.nextShop += Math.max(32, 53 - S.week * 2);
+            tone(392, 0.35);
+          } else S.nextShop = S.t + 12;
+        }
+        if (S.t >= S.nextHome && (!drag || S.t - S.nextHome > 2)) {
+          addHome(pick(S.shops).color);
+          S.nextHome += 21;
+        }
+        for (let d of S.shops) {
+          if (S.t >= d.next) {
+            d.pins++;
+            d.next = S.t + Math.max(1.65, 9 - S.t * 0.014) * (d.big ? 0.81 : 1) * (0.87 + 0.26 * rnd());
+          }
+          if (d.pins >= 6) {
+            d.alarm += step;
+            if (d.alarm >= 24) {
+              finishDrag();
+              S.over = true;
+              write("best", Math.max(read("best", 0), S.score));
+              if (S.daily) write("d" + S.seed, Math.max(read("d" + S.seed, 0), S.score));
+              tone(147, 0.6);
+              panel("over");
+              save();
+              return;
+            }
+          }
+        }
+        if (S.t >= (S.dispatch || 0)) {
+          S.dispatch = S.t + 0.42;
+          dispatch();
+        }
+        traffic(step);
+        fx = fx.filter((f) => S.t - f.t < 0.55);
+      }
+      let zoom = 1,
+        W,
+        H,
+        D,
+        land = false,
+        dirty = true,
+        base = document.createElement("canvas"),
+        ctx = g;
+      const theme = matchMedia("(prefers-color-scheme:dark)");
+      let colors = ["#fa6048", "#347de5", "#a269df", "#e59912", "#08a589"],
+        ink,
+        ground,
+        water,
+        asphalt,
+        paper;
+      function size() {
+        W = canvas.clientWidth;
+        H = canvas.clientHeight;
+        D = devicePixelRatio || 1;
+        land = W > H;
+        canvas.width = base.width = Math.round(W * D);
+        canvas.height = base.height = Math.round(H * D);
+        if (S) zoom = targetZoom();
+        dirty = true;
+      }
+      function targetZoom() {
+        return Math.min((land ? H : W) / (2 * S.w + 1.6), (land ? W : H) / (2 * S.h + 1.8));
+      }
+      function xy(x, y) {
+        return land ? [-y, x] : [x, y];
+      }
+      function toCell(e) {
+        let r = canvas.getBoundingClientRect(),
+          x = (e.clientX - r.left - W / 2) / zoom,
+          y = (e.clientY - r.top - H / 2) / zoom;
+        let a = cell(Math.round(land ? y : x), Math.round(land ? -x : y));
+        if (mode === "road" && blocked.has(a)) {
+          let dest = S.shops.find((d) => footprint(d.a, d.big).includes(a));
+          if (dest && (!drag || dist(drag.last, dest.a + N) < 2.1)) return dest.a + N;
+        }
+        return a;
+      }
+      function frame(c) {
+        ctx = c;
+        c.setTransform(D * zoom, 0, 0, D * zoom, (D * W) / 2, (D * H) / 2);
+        if (land) c.rotate(Math.PI / 2);
+        c.lineJoin = c.lineCap = "round";
+      }
+      function path(points, col, w, fill = false) {
+        ctx.beginPath();
+        for (let [x, y] of points) ctx.lineTo(x, y);
+        if (fill) {
+          ctx.fillStyle = col;
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = w;
+          ctx.stroke();
+        }
+      }
+      function dot(x, y, r, col) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+      }
+      function box(x, y, w, h, r, col) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.fill();
+      }
+      function line(a, b, col, w) {
+        path(
+          [
+            [X(a), Y(a)],
+            [X(b), Y(b)],
+          ],
+          col,
+          w,
+        );
+      }
+      function local(a, scale = 1, upright = false) {
+        ctx.save();
+        ctx.translate(X(a), Y(a));
+        if (upright && land) ctx.rotate(-Math.PI / 2);
+        ctx.scale(scale, scale);
+      }
+      function txt(str, x, y, size, col) {
+        ctx.fillStyle = col;
+        ctx.font = "800 " + size + "px -apple-system,system-ui,sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(str, x, y);
+      }
+      function decor() {
+        let dark = theme.matches;
+        ground = dark ? "#172b30" : "#f5f3e8";
+        ink = dark ? "#eef4e4" : "#193c40";
+        paper = dark ? "#294448" : "#fffef9";
+        water = dark ? "#255e70" : "#a3dede";
+        asphalt = dark ? "#82979d" : "#506369";
+        let b = base.getContext("2d");
+        b.setTransform(1, 0, 0, 1, 0, 0);
+        b.fillStyle = ground;
+        b.fillRect(0, 0, base.width, base.height);
+        frame(b);
+        let landCells = options(),
+          wet = Object.keys(S.terrain)
+            .map(Number)
+            .filter((a) => S.terrain[a] === "water");
+        for (let [width, c] of [
+          [1.24, dark ? "#214652" : "#d6ebe0"],
+          [1.04, water],
+        ]) {
+          for (let a of wet) {
+            dot(X(a), Y(a), width / 2, c);
+            for (let b of [a + 1, a + N, a + N + 1, a + N - 1])
+              if (S.terrain[b] === "water") line(a, b, c, width);
+          }
+        }
+        for (let a of wet)
+          if (a % 3 === 0) {
+            local(a, 1, true);
+            path(
+              [
+                [-0.21, 0],
+                [-0.1, -0.04],
+                [0, 0],
+                [0.1, -0.04],
+                [0.21, 0],
+              ],
+              "#ffffff70",
+              0.05,
+            );
+            ctx.restore();
+          }
+        for (let a of landCells) {
+          if (S.terrain[a] === "hill") {
+            local(a, 1, true);
+            let l = dark ? "#67807b" : "#c3c6b3";
+            path(
+              [
+                [-0.55, 0.37],
+                [-0.09, -0.46],
+                [0.54, 0.37],
+              ],
+              l,
+              0,
+              true,
+            );
+            path(
+              [
+                [-0.09, -0.46],
+                [0.54, 0.37],
+                [0.1, 0.37],
+              ],
+              dark ? "#536965" : "#a8b09f",
+              0,
+              true,
+            );
+            path(
+              [
+                [-0.24, -0.18],
+                [-0.09, -0.46],
+                [0.12, -0.18],
+                [-0.04, -0.23],
+                [-0.13, -0.15],
+              ],
+              "#f7f6ec",
+              0,
+              true,
+            );
+            ctx.restore();
+          } else if (!S.terrain[a]) {
+            let x = X(a),
+              y = Y(a),
+              v = Math.floor((Math.abs(Math.sin(a * 179.34 + S.seed) * 43758.55) % 1) * 101);
+            if (
+              v < 14 &&
+              !adj.has(a) &&
+              !blocked.has(a) &&
+              !ports.has(a) &&
+              !S.homes.some((h) => h.a === a)
+            ) {
+              let c = dark ? "#31554c" : "#bad7b6";
+              dot(x - 0.23, y + 0.14, 0.175, c);
+              dot(x + 0.09, y - 0.09, 0.25, c);
+              dot(x + 0.09, y - 0.15, 0.205, dark ? "#41685a" : "#d3e4bc");
+            }
+            dot(x, y, 0.043, dark ? "#486064" : "#c7cdbc");
+          }
+        }
+        for (let d of S.shops) line(d.a, d.a + N, colors[d.color], 0.36);
+        let links = Object.entries(S.net).map(([k, t]) => [...k.split("_").map(Number), t]);
+        for (let [a, b, t] of links) if (t === "road") line(a, b, ground, 0.52);
+        for (let [a, b, t] of links) if (t === "road") line(a, b, asphalt, 0.405);
+        for (let [a, b, t] of links) {
+          if (t === "road") {
+            if ((adj.get(a)?.length || 0) <= 2 && (adj.get(b)?.length || 0) <= 2)
+              linePoint(a, b, 0.44, 0.56, "#ffffff8c", 0.035);
+            continue;
+          }
+          if (t === "tunnel") {
+            ctx.setLineDash([0.09, 0.16]);
+            line(a, b, ink, 0.092);
+            ctx.setLineDash([]);
+            for (let n of [a, b]) {
+              dot(X(n), Y(n), 0.31, ink);
+              dot(X(n), Y(n), 0.21, "#12252c");
+            }
+            continue;
+          }
+          line(a, b, "#183b4140", 0.67);
+          line(a, b, t === "bridge" ? "#ffb65c" : paper, 0.57);
+          line(a, b, asphalt, 0.39);
+          ctx.setLineDash([0.16, 0.19]);
+          line(a, b, "#ffffff99", 0.036);
+          ctx.setLineDash([]);
+          if (t === "fast")
+            for (let n of [a, b]) {
+              dot(X(n), Y(n), 0.29, paper);
+              dot(X(n), Y(n), 0.2, asphalt);
+            }
+        }
+        for (let k in S.junction)
+          if (S.junction[k] === "ring") {
+            let a = +k;
+            dot(X(a), Y(a), 0.62, asphalt);
+            dot(X(a), Y(a), 0.22, "#85bf82");
+          }
+        dirty = false;
+        ctx = g;
+      }
+      function linePoint(a, b, l, h, c, w) {
+        let pt = (f) => [mix(X(a), X(b), f), mix(Y(a), Y(b), f)];
+        path([pt(l), pt(h)], c, w);
+      }
+      function pop(d) {
+        let t = clamp((S.t - d.born) / 0.45, 0, 1);
+        return d.born === 0 ? 1 : 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
+      }
+      function paint() {
+        if (!drag && Math.abs(zoom - targetZoom()) > 0.001) {
+          zoom = mix(zoom, targetZoom(), 0.055);
+          dirty = true;
+        }
+        if (dirty) decor();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(base, 0, 0);
+        frame(g);
+        for (let k in S.junction)
+          if (S.junction[k] === "light") {
+            local(+k);
+            box(-0.22, -0.38, 0.44, 0.76, 0.16, "#132c38");
+            dot(0, -0.16, 0.118, green(+k, true) ? "#62f5a1" : "#fb6152");
+            dot(0, 0.16, 0.118, green(+k, false) ? "#62f5a1" : "#fb6152");
+            g.restore();
+          }
+        for (let d of S.shops) {
+          let c = colors[d.color],
+            height = d.big ? 2.82 : 1.82;
+          local(d.a, pop(d));
+          g.translate(0, 0.5 - height / 2);
+          box(-1.43, -height / 2 + 0.065, 2.86, height, 0.39, "#253c4320");
+          box(-1.43, -height / 2, 2.86, height, 0.39, paper);
+          box(-1.32, -height / 2 + 0.11, 2.64, height - 0.22, 0.32, c);
+          box(-0.27, height / 2 - 0.16, 0.54, 0.22, 0.07, c);
+          if (land) g.rotate(-Math.PI / 2);
+          let w = land ? height - 0.22 : 2.64;
+          for (let i = 0; i < 3; i++) box(-w / 2 + 0.23 + i * 0.18, -0.56, 0.092, 0.23, 0.04, "#ffffff85");
+          box(-0.43, -0.19, 0.86, 0.54, 0.085, "#ffffff");
+          box(-0.23, -0.33, 0.46, 0.21, 0.08, "#ffffff");
+          box(-0.14, -0.26, 0.28, 0.09, 0.04, c);
+          box(-0.43, 0.015, 0.86, 0.047, 0, c);
+          box(-0.07, -0.04, 0.14, 0.15, 0.03, c);
+          let px = w / 2 - 0.22;
+          if (d.pins) {
+            let r = Math.max(0.365, 13 / zoom);
+            g.save();
+            g.translate(px, -0.58);
+            g.scale(r, r);
+            path(
+              [
+                [-0.65, 0.55],
+                [0, 1.35],
+                [0.65, 0.55],
+              ],
+              "#18373e",
+              0,
+              true,
+            );
+            dot(0, 0, 1, "#18373e");
+            txt(d.pins, 0, 0, 1.13, "white");
+            if (d.alarm) {
+              g.beginPath();
+              g.arc(0, 0, 1.15, -Math.PI / 2, Math.PI * (1.5 - d.alarm / 12));
+              g.strokeStyle = "#ff452d";
+              g.lineWidth = 0.25;
+              g.stroke();
+              box(-1, 1.33, 2, 1.31, 0.45, "#ae3025");
+              txt(Math.ceil(24 - d.alarm), 0, 1.98, 1.04, "#fff");
+            }
+            g.restore();
+          }
+          g.restore();
+          local(d.a + N);
+          dot(0, 0, 0.285, c);
+          dot(0, 0, 0.148, paper);
+          g.restore();
+        }
+        for (let h of S.homes) {
+          local(h.a, pop(h), true);
+          let c = colors[h.color];
+          box(-0.46, -0.28, 0.92, 0.79, 0.18, "#243b4325");
+          box(-0.43, -0.29, 0.86, 0.73, 0.145, c);
+          path(
+            [
+              [-0.42, -0.19],
+              [0, -0.52],
+              [0.42, -0.19],
+            ],
+            c,
+            0.15,
+          );
+          path(
+            [
+              [-0.42, -0.19],
+              [0, -0.52],
+              [0.42, -0.19],
+            ],
+            c,
+            0,
+            true,
+          );
+          box(-0.115, 0.04, 0.23, 0.4, 0.055, paper);
+          let n = h.n - S.cars.filter((v) => v.home === h.a).length;
+          for (let i = 0; i < n; i++) box(-0.24 + i * 0.28, -0.245, 0.19, 0.12, 0.04, "white");
+          g.restore();
+        }
+        for (let c of S.cars) {
+          let s = segment(c),
+            [x, y] = pos(c, s);
+          if (s.type === "tunnel" && c.p > 0.25 && c.p < s.len - 0.25) continue;
+          g.save();
+          g.translate(x, y);
+          g.rotate(c.angle ?? Math.atan2(s.dy, s.dx));
+          box(-0.192, -0.111, 0.384, 0.222, 0.065, "white");
+          box(-0.17, -0.094, 0.34, 0.188, 0.05, colors[c.color]);
+          box(0.018, -0.077, 0.066, 0.154, 0.02, "#1b3842");
+          g.restore();
+        }
+        for (let f of fx) {
+          local(f.a, 1, true);
+          g.globalAlpha = 1 - (S.t - f.t) / 0.55;
+          txt("+1", 0, -0.45 - (S.t - f.t) * 1.6, 0.54, "white");
+          g.restore();
+        }
+        if (origin != null) dot(X(origin), Y(origin), 0.39, "#ffa33ec9");
+        if (drag && inside(drag.last)) {
+          let a = drag.last;
+          dot(X(a), Y(a), 0.49, mode === "erase" ? "#ff725a70" : "#1da99755");
+          if (origin != null) line(origin, a, "#f9a449", 0.15);
+          // Precision loupe for dense maps, clear of the drawing finger.
+          if (zoom < 30) {
+            let [u, v] = xy(X(a), Y(a)),
+              sx = W / 2 + u * zoom,
+              sy = H / 2 + v * zoom;
+            let cx = clamp(sx, 51, W - 51),
+              cy = sy < 125 ? sy + 91 : sy - 91,
+              r = 46,
+              span = zoom * 2;
+            g.save();
+            g.setTransform(D, 0, 0, D, 0, 0);
+            dot(cx, cy, r + 3, ink);
+            dot(cx, cy, r, paper);
+            g.clip();
+            g.drawImage(
+              canvas,
+              (sx - span / 2) * D,
+              (sy - span / 2) * D,
+              span * D,
+              span * D,
+              cx - r,
+              cy - r,
+              2 * r,
+              2 * r,
+            );
+            g.strokeStyle = ink;
+            g.lineWidth = 1.6;
+            g.strokeRect(cx - 22, cy - 22, 44, 44);
+            g.restore();
+          }
+        }
+        hud();
+      }
+      function setMode(m) {
+        mode = m;
+        origin = null;
+        hud(true);
+        if (land && labels[m]) notice(help[m]);
+      }
+      function snapshot() {
+        return JSON.stringify([S.net, S.junction, S.stock, S.roads]);
+      }
+      function change() {
+        repair();
+        dirty = true;
+        hud(true);
+      }
+      function add(a, b, t) {
+        if (
+          a === b ||
+          !inside(a) ||
+          !inside(b) ||
+          blocked.has(a) ||
+          blocked.has(b) ||
+          S.terrain[a] ||
+          S.terrain[b] ||
+          S.net[edge(a, b)]
+        )
+          return false;
+        if (t === "road") {
+          if (!S.roads) {
+            notice("Geen wegdelen meer. Wis een weg of wacht tot de nieuwe week.");
+            return false;
+          }
+          if (X(a) !== X(b) && Y(a) !== Y(b)) {
+            let x = cell(X(a), Y(b)),
+              y = cell(X(b), Y(a));
+            if (
+              S.net[edge(x, y)] === "road" ||
+              ((S.terrain[x] || blocked.has(x)) && (S.terrain[y] || blocked.has(y)))
+            )
+              return false;
+          }
+          S.roads--;
+        } else {
+          if (!S.stock[t]) return false;
+          S.stock[t]--;
+        }
+        S.net[edge(a, b)] = t;
+        change();
+        return true;
+      }
+      function refund(k) {
+        let t = S.net[k];
+        if (t === "road") S.roads++;
+        else S.stock[t]++;
+        delete S.net[k];
+      }
+      function erase(a) {
+        if (S.junction[a]) {
+          S.stock[S.junction[a]]++;
+          delete S.junction[a];
+          change();
+          return;
+        }
+        let hit = false;
+        for (let k in S.net) {
+          let [u, v] = k.split("_").map(Number),
+            t = S.net[k];
+          if (
+            a === u ||
+            a === v ||
+            (t !== "road" && dist(u, a) + dist(a, v) - dist(u, v) < 0.025 && !adj.has(a))
+          ) {
+            refund(k);
+            hit = true;
+          }
+        }
+        if (!hit) return;
+        rebuild();
+        for (let k in S.junction)
+          if ((adj.get(+k)?.length || 0) < 3) {
+            S.stock[S.junction[k]]++;
+            delete S.junction[k];
+          }
+        for (let k in S.net)
+          if (S.net[k] === "fast" && k.split("_").some((v) => !adj.get(+v).some((e) => e.type !== "fast")))
+            refund(k);
+        change();
+      }
+      function place(a, t) {
+        if (!inside(a)) return;
+        if (!S.stock[t]) {
+          notice("Kies " + labels[t].toLowerCase() + " als weekbonus zodra die verschijnt");
+          setMode("road");
+          return;
+        }
+        if (t === "light" || t === "ring") {
+          if (
+            (adj.get(a)?.length || 0) < 3 ||
+            S.junction[a] ||
+            ports.has(a) ||
+            S.homes.some((h) => h.a === a)
+          ) {
+            notice(help[t]);
+            return;
+          }
+          S.junction[a] = t;
+          S.stock[t]--;
+          change();
+        } else if (t === "fast") {
+          if (!adj.get(a)?.some((e) => e.type !== "fast")) {
+            notice("Kies een bestaande weg als aansluiting");
+            return;
+          }
+          if (origin == null) {
+            origin = a;
+            notice("Tik op de tweede weg");
+            return;
+          }
+          if (dist(origin, a) < 2 || !add(origin, a, t)) {
+            notice("Kies een andere weg, minstens 2 vakken verder");
+            return;
+          }
+        } else {
+          let terrain = t === "bridge" ? "water" : "hill";
+          if (S.terrain[a] !== terrain) {
+            notice(help[t]);
+            return;
+          }
+          let pairs = [];
+          for (let dir of [1, N, N + 1, N - 1]) {
+            let u = a - dir,
+              v = a + dir;
+            while (S.terrain[u] === terrain) u -= dir;
+            while (S.terrain[v] === terrain) v += dir;
+            if ([u, v].every((n) => inside(n) && !blocked.has(n) && !S.terrain[n]) && !S.net[edge(u, v)])
+              pairs.push([
+                u,
+                v,
+                dist(u, v) -
+                  [u, v].reduce(
+                    (s, n) => s + (adj.has(n) || ports.has(n) || S.homes.some((h) => h.a === n) ? 1.6 : 0),
+                    0,
+                  ),
+              ]);
+          }
+          pairs.sort((a, b) => a[2] - b[2]);
+          if (!pairs.length || !add(pairs[0][0], pairs[0][1], t)) {
+            notice("Hier passen geen twee vrije uiteinden");
+            return;
+          }
+        }
+        tone(587);
+        setMode("road");
+      }
+      function begin(e, tool) {
+        if (drag || modal || e.button > 0) return;
+        if (tool) {
+          if (!S.stock[tool]) {
+            notice(labels[tool] + " is een weekbonus");
+            return;
+          }
+          setMode(tool);
+        }
+        let a = toCell(e);
+        if (!tool && !inside(a)) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag = { id: e.pointerId, last: a, before: snapshot(), tool, seen: new Set() };
+        if (mode === "erase") {
+          erase(a);
+          drag.seen.add(a);
+        }
+      }
+      function move(e) {
+        if (!drag || drag.id !== e.pointerId) return;
+        let b = toCell(e),
+          a = drag.last;
+        if (a === b) return;
+        drag.last = b;
+        if (!inside(b) || !inside(a) || !["road", "erase"].includes(mode)) return;
+        let n = Math.max(Math.abs(X(a) - X(b)), Math.abs(Y(a) - Y(b))),
+          last = a;
+        for (let i = 1; i <= n; i++) {
+          let v = cell(Math.round(mix(X(a), X(b), i / n)), Math.round(mix(Y(a), Y(b), i / n)));
+          if (mode === "erase") {
+            if (!drag.seen.has(v)) erase(v);
+            drag.seen.add(v);
+          } else if (!add(last, v, "road")) {
+            if (S.terrain[v])
+              notice(S.terrain[v] === "hill" ? "Hier is een tunnel nodig" : "Hier is een brug nodig");
+            else if (blocked.has(v)) notice("Sluit aan op het witte rondje");
+            else if (!S.net[edge(last, v)] && S.roads) notice("Maak een kruispunt op een rasterpunt");
+          }
+          last = v;
+        }
+      }
+      function finishDrag(e) {
+        if (!drag || (e && e.pointerId !== drag.id)) return;
+        if (e?.type === "pointerup") {
+          move(e);
+          if (labels[mode]) place(drag.last, mode);
+        }
+        let before = drag.before;
+        drag = null;
+        if (snapshot() !== before) {
+          undo = [before];
+          tone(350, 0.09);
+          save();
+        }
+      }
+      canvas.onpointerdown = (e) => begin(e);
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", finishDrag);
+      window.addEventListener("pointercancel", finishDrag);
+      for (let t of keys) {
+        let b = document.createElement("button");
+        b.id = t;
+        b.innerHTML = icon(t) + labels[t] + "<b></b>";
+        b.onpointerdown = (e) => begin(e, t);
+        $("tools").append(b);
+      }
+      $("undo").onclick = () => {
+        if (drag) return;
+        setMode("road");
+        if (!undo.length) {
+          notice("Nog geen actie om terug te draaien");
+          return;
+        }
+        let [net, junction, stock, roads] = JSON.parse(undo.pop());
+        if (Object.keys(net).some((k) => k.split("_").some((n) => blocked.has(+n)))) {
+          notice("Hier staat inmiddels een gebouw");
+          return;
+        }
+        Object.assign(S, { net, junction, stock, roads });
+        change();
+        save();
+      };
+      $("erase").onclick = () => {
+        if (!drag) setMode(mode === "erase" ? "road" : "erase");
+      };
+      $("road").onclick = () => {
+        if (!drag) setMode("road");
+      };
+      $("pause").onclick = () => {
+        finishDrag();
+        panel("pause");
+      };
+      $("sound").onclick = () => {
+        sound = !sound;
+        write("sound", sound);
+        unlock();
+        tone(523);
+        hud(true);
+      };
+      for (let [id, v] of [
+        ["one", 1],
+        ["two", 2],
+      ])
+        $(id).onclick = () => {
+          speed = v;
+          write("speed", v);
+          hud(true);
+        };
+      function hud(full = false) {
+        if ($("score").textContent !== String(S.score)) $("score").textContent = S.score;
+        $("bar").style.transform = "scaleX(" + clamp(S.t / 60 - S.week + 1, 0, 1) + ")";
+        if (!full) return;
+        $("week").textContent = (S.daily ? "Dag · " : "Week ") + S.week;
+        $("sound").innerHTML = icon(sound ? "sound" : "mute");
+        $("one").classList.toggle("on", speed === 1);
+        $("two").classList.toggle("on", speed === 2);
+        $("road").innerHTML = icon("road") + S.roads;
+        for (let k of ["road", "erase", ...keys]) $(k).classList.toggle("on", mode === k);
+        for (let k of keys) {
+          $(k).querySelector("b").textContent = S.stock[k];
+          $(k).classList.toggle("empty", !S.stock[k]);
+        }
+        $("tip").textContent = origin != null ? "Kies het eindpunt" : help[mode];
+      }
+      function save() {
+        if (S.score > read("best", 0)) write("best", S.score);
+        if (S.daily && S.score > read("d" + S.seed, 0)) write("d" + S.seed, S.score);
+        write("game", S);
+      }
+      function closePanel() {
+        modal = "";
+        $("veil").hidden = true;
+        paused = false;
+        dirty = true;
+        hud(true);
+      }
+      function panel(type) {
+        modal = type;
+        paused = true;
+        $("veil").hidden = false;
+        let p = $("panel");
+        p.innerHTML = '<div id="brand"><img src="apple-touch-icon.png" alt="">Bocht</div>';
+        function title(tag, h) {
+          p.insertAdjacentHTML("beforeend", "<small>" + tag + "</small><h1>" + h + "</h1>");
+        }
+        function para(t) {
+          p.insertAdjacentHTML("beforeend", "<p>" + t + "</p>");
+        }
+        function btn(s, fn, primary = false) {
+          let b = document.createElement("button");
+          b.innerHTML = s;
+          b.onclick = fn;
+          if (primary) b.className = "primary";
+          p.append(b);
+        }
+        if (type === "tips") {
+          title("Zo speel je", "Geef de stad ruimte.");
+          para("① Trek een weg van een huis naar het witte rondje van dezelfde kleur.");
+          para(
+            "② Auto’s halen pins op. Na de terugrit scoor je een punt. Bij 6 pins heb je 24 seconden om de rij te verkorten.",
+          );
+          para("③ Sleep een brug op water of een tunnel op een heuvel. De gum geeft je wegdelen terug.");
+          para("④ Elke minuut krijg je 18 wegdelen en kies je een extra onderdeel.");
+          btn(
+            read("tips", false) ? "Verder" : "Begin met tekenen",
+            () => {
+              write("tips", true);
+              closePanel();
+              tone(440);
+            },
+            true,
+          );
+        } else if (type === "week") {
+          title("Week " + S.week + " · +18 wegdelen", "Kies een extra");
+          for (let k of S.choice) {
+            para(help[k]);
+            btn(
+              icon(k) + labels[k],
+              () => {
+                S.stock[k]++;
+                delete S.choice;
+                undo = [];
+                closePanel();
+                save();
+                tone(523);
+              },
+              true,
+            );
+          }
+        } else if (type === "confirm") {
+          title("Nieuwe stad", "Huidig spel vervangen?");
+          para("Je start opnieuw. Je records blijven bewaard.");
+          btn("Start opnieuw", () => start(pending), true);
+          btn("Terug", () => panel("pause"));
+        } else {
+          title(
+            (S.daily ? "Dagkaart " : "Kaart ") + S.seed + " · Week " + S.week,
+            type === "over" ? "De rij werd te lang" : S.score + " ritten",
+          );
+          if (type === "over") para(S.score + " ritten voltooid");
+          para("Record " + Math.max(read("best", 0), S.score) + "  ·  Vandaag " + read("d" + dateKey(), 0));
+          if (type !== "over") btn(icon("play") + "Verder", closePanel, true);
+          else btn("Zelfde kaart", () => start(S.daily, S.seed), true);
+          function fresh(d) {
+            save();
+            if (S.over || S.t < 1) start(d);
+            else {
+              pending = d;
+              panel("confirm");
+            }
+          }
+          btn("Willekeurige stad", () => fresh(false));
+          btn("Daguitdaging", () => fresh(true));
+          if (type !== "over") btn("Speluitleg", () => panel("tips"));
+        }
+        p.insertAdjacentHTML("beforeend", '<span id="status">' + offline + "</span>");
+      }
+      let pending = false;
+      function statusText(s) {
+        offline = s;
+        if ($("status")) $("status").textContent = s;
+      }
+      if ("serviceWorker" in navigator && location.protocol !== "file:") {
+        let sw = navigator.serviceWorker,
+          old = sw.controller;
+        sw.addEventListener("controllerchange", () => {
+          if (old) {
+            save();
+            location.reload();
+          } else old = sw.controller;
+        });
+        sw.register("./sw.js", { updateViaCache: "none" })
+          .then(() => sw.ready)
+          .then((reg) => {
+            let ch = new MessageChannel();
+            ch.port1.onmessage = (e) => statusText("Offline gereed · " + e.data);
+            reg.active.postMessage("version", [ch.port2]);
+          })
+          .catch(() => statusText("Offline installatie mislukt. Open online opnieuw."));
+      } else statusText("Open via HTTPS voor offline installatie");
+      function suspend() {
+        finishDrag();
+        if (!modal) panel("pause");
+        save();
+        audio?.suspend();
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) suspend();
+        else
+          navigator.serviceWorker
+            ?.getRegistration()
+            .then((r) => r?.update())
+            .catch(() => {});
+      });
+      window.addEventListener("pagehide", suspend);
+      window.addEventListener("contextmenu", (e) => e.preventDefault());
+      for (let ev of ["gesturestart", "gesturechange", "gestureend", "touchmove"])
+        document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+      new ResizeObserver(() => {
+        if (W !== canvas.clientWidth || H !== canvas.clientHeight) size();
+      }).observe(canvas);
+      window.addEventListener("resize", () => {
+        finishDrag();
+        size();
+      });
+      theme.addEventListener("change", () => (dirty = true));
+      size();
+      if (S) {
+        rebuild();
+        hud(true);
+        panel(S.over ? "over" : S.choice ? "week" : read("tips", false) ? "pause" : "tips");
+      } else {
+        start();
+        if (!read("tips", false)) panel("tips");
+      }
+      let last = performance.now(),
+        acc = 0,
+        saved = 0;
+      function loop(now) {
+        let elapsed = Math.min(0.2, (now - last) / 1000);
+        last = now;
+        if (!paused) {
+          acc += elapsed * speed;
+          while (acc >= step && !paused) {
+            tick();
+            acc -= step;
+          }
+          if (now - saved > 4000) {
+            save();
+            saved = now;
+          }
+        } else acc = 0;
+        if (!paused || dirty) paint();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>

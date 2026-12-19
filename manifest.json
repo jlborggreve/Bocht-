@@ -1,0 +1,13 @@
+{
+  "name": "Bocht",
+  "short_name": "Bocht",
+  "lang": "nl",
+  "description": "Teken routes door een groeiende rivierenstad.",
+  "id": "./",
+  "scope": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f3e8",
+  "theme_color": "#f5f3e8",
+  "icons": [{ "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }]
+}
