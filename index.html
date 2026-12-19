@@ -504,8 +504,8 @@
         },
         keys = Object.keys(labels);
       const help = {
-        bridge: "Sleep op water tussen twee oevers",
-        tunnel: "Sleep op een heuvel tussen twee vlakke tegels",
+        bridge: "Tik op water of sleep van oever naar oever",
+        tunnel: "Tik op een heuvel of sleep er dwars doorheen",
         ring: "Plaats op een kruispunt met minstens 3 wegen",
         light: "Plaats op een kruispunt met minstens 3 wegen",
         fast: "Sleep naar een weg en tik dan op de tweede weg",
@@ -604,8 +604,8 @@
           w: 6,
           h: 8,
           score: 0,
-          edition: 2,
-          roads: 20,
+          edition: 3,
+          roads: 28,
           stock: { bridge: 1, tunnel: 1, ring: 0, light: 0, fast: 0 },
           terrain: {},
           net: {},
@@ -613,8 +613,8 @@
           homes: [],
           shops: [],
           cars: [],
-          nextShop: 18,
-          nextHome: 33,
+          nextShop: 20,
+          nextHome: 36,
           serial: 0,
         };
         undo = [];
@@ -719,31 +719,116 @@
         return r;
       }
 
-      function addHome(color, a, dest = S.shops.find((d) => d.color === color), cross = false) {
-        if (S.homes.length >= 46) return;
-        if (a == null) {
-          let best = Infinity,
-            prefer = cross ? -bank(dest.a) : bank(dest.a);
-          for (let b of options())
-            if (free(b) && !onRim(b)) {
-              let delta = dist(b, dest.a + N);
-              if (delta < 2.8 || S.homes.some((h) => dist(h.a, b) < 1.5)) continue;
-              let cost = Math.abs(delta - (cross ? 8 : 5)) + rnd() * 3 + (bank(b) !== prefer ? 12 : 0);
-              if (cost < best) {
-                best = cost;
-                a = b;
-              }
+      // Compute actual traversable distances from the driveway, with at most one new bridge.
+      // Both modes use the same diagonal and terrain rules as the drawing tool.
+      function buildDistances(src, allowBridge, limit) {
+        const steps = [1, -1, N, -N, N - 1, N + 1, 1 - N, -1 - N];
+        let q = [[src, 0, 0]],
+          m = [new Map([[src, 0]]), new Map()];
+        for (let [a, used, n] of q) {
+          if (n >= limit) continue;
+          for (let dir of steps) {
+            let b = a + dir,
+              flag = used;
+            if (!inside(b) || blocked.has(b)) continue;
+            if (S.terrain[b]) {
+              if (used || !allowBridge || Math.abs(dir) !== 1 || S.terrain[b] !== "water") continue;
+              while (S.terrain[b] === "water") b += dir;
+              if (!inside(b) || S.terrain[b] || blocked.has(b) || dist(a, b) > 4) continue;
+              flag = 1;
+            } else if (X(a) !== X(b) && Y(a) !== Y(b)) {
+              let u = cell(X(a), Y(b)),
+                v = cell(X(b), Y(a));
+              if (
+                S.net[edge(u, v)] === "road" ||
+                ((blocked.has(u) || S.terrain[u]) && (blocked.has(v) || S.terrain[v]))
+              )
+                continue;
+            }
+            if (!m[flag].has(b)) {
+              m[flag].set(b, n + 1);
+              q.push([b, flag, n + 1]);
+            }
+          }
+          for (let e of adj.get(a) || [])
+            if (e.type !== "road" && !m[used].has(e.v)) {
+              m[used].set(e.v, n + 1);
+              q.push([e.v, used, n + 1]);
             }
         }
-        if (a != null) {
-          S.homes.push({
-            color,
-            a,
-            n: cross || !S.homes.some((h) => h.color === color) || rnd() < 0.45 ? 2 : 1,
-            born: S.t,
-          });
-          dirty = true;
+        return m;
+      }
+      function addHome(
+        color,
+        a,
+        dest = S.shops.find((d) => d.color === color),
+        cross = false,
+        essential = false,
+      ) {
+        if (S.homes.length >= 46) return false;
+        let price = 0;
+        if (a == null) {
+          let limit = cross ? 9 : S.week <= 2 ? 5 : 7;
+          let [local, across] = buildDistances(dest.a + N, cross && S.stock.bridge > 0, limit);
+          let best = Infinity;
+          for (let b of options()) {
+            if (!free(b) || onRim(b)) continue;
+            let localSteps = local.get(b) ?? Infinity,
+              bridgeSteps = across.get(b) ?? Infinity;
+            let bridge = bridgeSteps < localSteps;
+            let delta = Math.min(localSteps, bridgeSteps);
+            if (!isFinite(delta) || delta < 2) continue;
+            if (essential && S.shops.length === 3 && bank(b) !== bank(dest.a)) continue;
+            let mismatch = (bank(b) !== bank(dest.a)) !== cross;
+            let cost =
+              Math.abs(delta - (cross ? 6 : 4)) +
+              rnd() * 1.7 +
+              (mismatch ? 14 : 0) +
+              (S.homes.some((h) => dist(h.a, b) < 1.5) ? 5 : 0);
+            if (cost < best) {
+              best = cost;
+              a = b;
+              price = delta - (bridge ? 1 : 0);
+            }
+          }
         }
+        if (a == null) return false;
+        S.homes.push({
+          color,
+          a,
+          n: essential || cross || !S.homes.some((h) => h.color === color) || rnd() < 0.45 ? 2 : 1,
+          born: S.t,
+        });
+        dirty = true;
+        return { price, a };
+      }
+      function expandBusiness(color) {
+        let original = S.shops.length;
+        if (!addShop(color)) return false;
+        let d = S.shops.at(-1),
+          cross = original === 1 || (S.week >= 3 && original % 2 === 0 && S.stock.bridge > 0);
+        let home = addHome(color, undefined, d, cross, true);
+        if (!home) {
+          S.shops.pop();
+          rebuild(false);
+          return false;
+        }
+        // A new business can contribute a small construction allowance if stock runs low.
+        let grant = Math.max(0, home.price + 2 - S.roads);
+        if (grant) {
+          S.roads += grant;
+          if (undo.length) {
+            let item = JSON.parse(undo[0]);
+            item[3] += grant;
+            undo = [JSON.stringify(item)];
+          }
+          hud(true);
+        }
+        notice(
+          (bank(home.a) !== bank(d.a) ? "Verbind de oevers" : "Nieuw bedrijf") +
+            (grant ? " · +" + grant + " wegdelen" : ""),
+        );
+        return true;
       }
       function addShop(color, a) {
         let big = S.week >= 4;
@@ -781,7 +866,7 @@
         return pool.length ? { remaining, shop: pool[(slot - 1) % pool.length] } : null;
       }
       function weeklyRoads(k) {
-        return k === "fast" ? 9 : k === "bridge" ? 11 : k === "tunnel" ? 13 : k === "ring" ? 14 : 16;
+        return k === "fast" ? 14 : k === "bridge" ? 15 : k === "tunnel" ? 16 : k === "ring" ? 17 : 18;
       }
       // A* in seconds. The fastest possible link bounds the heuristic.
       const vmax = (t) => (t === "fast" ? 5.4 : 2.1);
@@ -1072,37 +1157,33 @@
           save();
           return;
         }
-        if (S.t >= S.nextShop && S.shops.length < 13 && (!drag || S.t - S.nextShop > 2)) {
+        if (S.t >= S.nextShop && S.shops.length < 13 && !drag) {
           let color = [0, 1, 2, 0, 3, 1, 4, 2, 3, 0, 4, 1, 2][S.shops.length];
-          if (addShop(color)) {
-            let d = S.shops.at(-1),
-              cross = S.shops.length === 2 || S.shops.length % 3 === 0;
-            addHome(color, undefined, d, cross);
-            S.nextShop = S.t + (S.shops.length === 2 ? 27 : Math.max(28, 38 - S.week));
+          if (expandBusiness(color)) {
+            S.nextShop = S.t + (S.shops.length === 2 ? 28 : Math.max(30, 40 - S.week));
             tone(392, 0.35);
-            notice(cross ? "Nieuw bedrijf · verbind de oevers" : "Nieuw bedrijf");
           } else S.nextShop = S.t + 6;
         }
-        if (S.t >= S.nextHome && (!drag || S.t - S.nextHome > 2)) {
+        if (S.t >= S.nextHome && !drag) {
           let d = [...S.shops].sort((a, b) => b.pins - a.pins || b.born - a.born)[0];
           addHome(d.color, undefined, d, S.week > 1 && rnd() < 0.45);
-          S.nextHome += 17;
+          S.nextHome += 20;
         }
         let peak = rush();
         for (let d of S.shops) {
           if (peak?.shop === d && peak.remaining <= 0 && d.lastPeak !== Math.floor(S.t / 30)) {
             d.lastPeak = Math.floor(S.t / 30);
-            d.pins += S.week >= 4 ? 3 : 2;
+            d.pins += S.week === 1 ? 1 : S.week >= 5 ? 3 : 2;
             tone(330, 0.22);
           }
           if (S.t >= d.next) {
             d.pins++;
-            let interval = Math.max(2.15, 5.75 - S.t * 0.014);
+            let interval = Math.max(2.05, 6.25 - S.t * 0.013 - Math.min(1.05, Math.max(0, S.t - 95) * 0.011));
             d.next =
               S.t +
               interval *
                 (d.big ? 0.86 : 1) *
-                (peak?.shop === d && peak.remaining <= 0 ? 0.56 : 1) *
+                (peak?.shop === d && peak.remaining <= 0 ? (S.week < 3 ? 0.74 : 0.6) : 1) *
                 (0.93 + 0.14 * rnd());
           }
           if (d.pins >= 6) {
@@ -1191,6 +1272,7 @@
         },
         { passive: false },
       );
+      let lens = document.createElement("canvas");
       let zoom = 1,
         W,
         H,
@@ -1563,36 +1645,50 @@
         if (origin != null) dot(X(origin), Y(origin), 0.39, "#ffa33ec9");
         if (drag && inside(drag.last)) {
           let a = drag.last;
-          dot(X(a), Y(a), 0.49, mode === "erase" ? "#ff725a70" : "#1da99755");
+          if (isSpan(mode)) showSpan(a);
+          else dot(X(a), Y(a), 0.49, mode === "erase" ? "#ff725a70" : "#1da99755");
           if (origin != null) line(origin, a, "#f9a449", 0.15);
           // Precision loupe for dense maps, clear of the drawing finger.
-          if (zoom < 30) {
+          if (zoom < 30 || isSpan(mode)) {
             let [u, v] = xy(X(a), Y(a)),
               sx = W / 2 + panX + u * zoom,
               sy = H / 2 + panY + v * zoom;
             let cx = clamp(sx, 51, W - 51),
               cy = sy < 125 ? sy + 91 : sy - 91,
               r = 46,
-              span = zoom * 2;
-            g.save();
-            g.setTransform(D, 0, 0, D, 0, 0);
-            dot(cx, cy, r + 3, ink);
-            dot(cx, cy, r, paper);
-            g.clip();
-            g.drawImage(
+              span =
+                zoom *
+                (isSpan(mode) ? Math.max(3.5, (drag.pair ? dist(drag.pair.u, drag.pair.v) : 2) + 1) : 2);
+            if (isSpan(mode) && drag.pair) {
+              let { u, v } = drag.pair,
+                [mx, my] = xy((X(u) + X(v)) / 2, (Y(u) + Y(v)) / 2);
+              sx = W / 2 + panX + mx * zoom;
+              sy = H / 2 + panY + my * zoom;
+            }
+            if (lens.width !== Math.ceil(2 * r * D)) lens.width = lens.height = Math.ceil(2 * r * D);
+            let lc = lens.getContext("2d");
+            lc.fillStyle = paper;
+            lc.fillRect(0, 0, lens.width, lens.height);
+            lc.drawImage(
               canvas,
               (sx - span / 2) * D,
               (sy - span / 2) * D,
               span * D,
               span * D,
-              cx - r,
-              cy - r,
-              2 * r,
-              2 * r,
+              0,
+              0,
+              lens.width,
+              lens.height,
             );
+            g.save();
+            g.setTransform(D, 0, 0, D, 0, 0);
+            dot(cx, cy, r + 3, ink);
+            dot(cx, cy, r, paper);
+            g.clip();
+            g.drawImage(lens, cx - r, cy - r, 2 * r, 2 * r);
             g.strokeStyle = ink;
             g.lineWidth = 1.6;
-            g.strokeRect(cx - 22, cy - 22, 44, 44);
+            if (!isSpan(mode)) g.strokeRect(cx - 22, cy - 22, 44, 44);
             g.restore();
           }
         }
@@ -1603,6 +1699,7 @@
         origin = null;
         hud(true);
         if (labels[m]) notice(help[m]);
+        else $("note").hidden = true;
       }
       function snapshot() {
         return JSON.stringify([S.net, S.junction, S.stock, S.roads]);
@@ -1685,6 +1782,87 @@
             refund(k);
         change();
       }
+
+      // Resolve both preview and placement from the same crossing candidate.
+      const isSpan = (t) => t === "bridge" || t === "tunnel";
+      function spanAt(a, t, start = null) {
+        if (!inside(a)) return null;
+        let terrain = t === "bridge" ? "water" : "hill",
+          best = null;
+        let occupied = new Set();
+        for (let [key, type] of Object.entries(S.net))
+          if (type === t) {
+            let [u, v] = key.split("_").map(Number),
+              d = Math.max(Math.abs(X(u) - X(v)), Math.abs(Y(u) - Y(v)));
+            for (let n = 1; n < d; n++) occupied.add(u + (n * (v - u)) / d);
+          }
+        if (occupied.has(a)) return null;
+        let aimed =
+          start != null && inside(start) && !S.terrain[start] && !blocked.has(start) && dist(start, a) >= 1;
+        let radius = clamp(34 / zoom, 1.05, 1.8);
+        for (let i = -1; i <= 1; i++)
+          for (let j = -1; j <= 1; j++) {
+            let b = a + i + j * N;
+            if (S.terrain[b] !== terrain || !inside(b) || dist(a, b) > radius) continue;
+            for (let dir of [1, N, N + 1, N - 1]) {
+              let u = b - dir,
+                v = b + dir;
+              while (S.terrain[u] === terrain) u -= dir;
+              while (S.terrain[v] === terrain) v += dir;
+              if (![u, v].every((n) => inside(n) && !blocked.has(n) && !S.terrain[n]) || S.net[edge(u, v)])
+                continue;
+              if (Math.abs(X(u) - X(v)) > 6 || Math.abs(Y(u) - Y(v)) > 6) continue;
+              let taken = false;
+              for (let n = u + dir; n < v; n += dir)
+                if (occupied.has(n)) {
+                  taken = true;
+                  break;
+                }
+              if (taken) continue;
+              if (aimed && v === start) [u, v] = [v, u];
+              let connected = [u, v].filter(
+                (n) => adj.has(n) || ports.has(n) || S.homes.some((h) => h.a === n),
+              ).length;
+              let score = dist(a, b) * 4 + dist(u, v) * 0.7 - connected * 1.1;
+              if (aimed) score += u === start ? dist(a, v) * 0.9 - 10 : 0;
+              if (!best || score < best.score) best = { u, v, score };
+            }
+          }
+        return best;
+      }
+      function showSpan(a) {
+        let pair = drag.pair;
+        if (!pair) {
+          dot(X(a), Y(a), 0.28, "#d44936");
+          path(
+            [
+              [X(a) - 0.11, Y(a) - 0.11],
+              [X(a) + 0.11, Y(a) + 0.11],
+            ],
+            "white",
+            0.065,
+          );
+          path(
+            [
+              [X(a) - 0.11, Y(a) + 0.11],
+              [X(a) + 0.11, Y(a) - 0.11],
+            ],
+            "white",
+            0.065,
+          );
+          return;
+        }
+        let { u, v } = pair;
+        line(u, v, paper, 0.74);
+        line(u, v, "#069c73", 0.53);
+        g.setLineDash([0.15, 0.12]);
+        line(u, v, "#ffffff", 0.07);
+        g.setLineDash([]);
+        for (let n of [u, v]) {
+          dot(X(n), Y(n), 0.34, paper);
+          dot(X(n), Y(n), 0.23, "#069c73");
+        }
+      }
       function place(a, t) {
         if (!inside(a)) return;
         if (!S.stock[t]) {
@@ -1720,31 +1898,9 @@
             return;
           }
         } else {
-          let terrain = t === "bridge" ? "water" : "hill";
-          if (S.terrain[a] !== terrain) {
-            notice(help[t]);
-            return;
-          }
-          let pairs = [];
-          for (let dir of [1, N, N + 1, N - 1]) {
-            let u = a - dir,
-              v = a + dir;
-            while (S.terrain[u] === terrain) u -= dir;
-            while (S.terrain[v] === terrain) v += dir;
-            if ([u, v].every((n) => inside(n) && !blocked.has(n) && !S.terrain[n]) && !S.net[edge(u, v)])
-              pairs.push([
-                u,
-                v,
-                dist(u, v) -
-                  [u, v].reduce(
-                    (s, n) => s + (adj.has(n) || ports.has(n) || S.homes.some((h) => h.a === n) ? 1.6 : 0),
-                    0,
-                  ),
-              ]);
-          }
-          pairs.sort((a, b) => a[2] - b[2]);
-          if (!pairs.length || !add(pairs[0][0], pairs[0][1], t)) {
-            notice("Hier passen geen twee vrije uiteinden");
+          let pair = drag ? drag.pair : spanAt(a, t);
+          if (!pair || !add(pair.u, pair.v, t)) {
+            notice("Geen vrije doorgang · tik iets verderop");
             return;
           }
         }
@@ -1822,6 +1978,7 @@
           setMode(tool);
         }
         let a = toCell(e);
+        if (tool) a = -1;
         if (!tool && !inside(a)) return;
         if (!tool && mode === "road" && blocked.has(a)) {
           let d = S.shops.find((d) => footprint(d.a, d.big).includes(a));
@@ -1830,7 +1987,15 @@
         }
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag = { id: e.pointerId, last: a, before: snapshot(), tool, seen: new Set() };
+        drag = {
+          id: e.pointerId,
+          last: a,
+          before: snapshot(),
+          tool,
+          seen: new Set(),
+          start: tool ? null : a,
+        };
+        if (isSpan(mode)) drag.pair = spanAt(a, mode);
       }
       function move(e) {
         if (!drag || drag.id !== e.pointerId) return;
@@ -1842,6 +2007,11 @@
         }
         if (a === b) return;
         drag.last = b;
+        if (isSpan(mode)) {
+          drag.pair = spanAt(b, mode, drag.start);
+          if (inside(b)) $("note").hidden = true;
+          return;
+        }
         if (!inside(b) || !inside(a) || !["road", "erase"].includes(mode)) return;
         let n = Math.max(Math.abs(X(a) - X(b)), Math.abs(Y(a) - Y(b))),
           last = a;
@@ -1858,7 +2028,7 @@
         if (!drag || (e && e.pointerId !== drag.id)) return;
         if (e?.type === "pointerup") {
           move(e);
-          if (labels[mode]) place(drag.last, mode);
+          if (labels[mode] && inside(drag.last)) place(drag.last, mode);
         }
         let before = drag.before;
         drag = null;
@@ -2033,9 +2203,7 @@
           para(
             "② Auto’s halen pins op. Na de terugrit scoor je een punt. Bij 6 pins heb je 24 seconden om de rij te verkorten.",
           );
-          para(
-            "③ Sleep een brug op de rivier. Knijp en verschuif met twee vingers. Tik op het percentage voor overzicht.",
-          );
+          para("③ Kies een brug of tunnel en tik op water of berg. Verschuif en zoom met twee vingers.");
           para(
             "④ Het omrande bedrijf krijgt spitsdrukte. Kies elke week tussen meer wegen en een sterkere upgrade.",
           );
@@ -2079,7 +2247,17 @@
           );
           if (type === "over") para(S.score + " ritten voltooid");
           para("Record " + Math.max(read("best", 0), S.score) + "  ·  Vandaag " + read("d" + dateKey(), 0));
-          if (type !== "over") btn(icon("play") + "Verder", closePanel, true);
+          if (S.relief && type !== "over") para("Update · 12 extra wegdelen en een extra brug.");
+          if (type !== "over")
+            btn(
+              icon("play") + "Verder",
+              () => {
+                delete S.relief;
+                closePanel();
+                save();
+              },
+              true,
+            );
           else btn("Zelfde kaart", () => start(S.daily, S.seed), true);
           function fresh(d) {
             save();
@@ -2153,6 +2331,16 @@
           S.nextShop = Math.max(S.nextShop, S.t + 15);
           zoom = targetZoom();
           boundCamera();
+        }
+        if (S.edition < 3) {
+          S.edition = 3;
+          if (!S.over) {
+            S.roads += 12;
+            S.stock.bridge++;
+            S.nextShop = Math.max(S.nextShop, S.t + 15);
+            S.relief = true;
+          }
+          save();
         }
         rebuild();
         hud(true);
