@@ -497,6 +497,32 @@
           margin: 2px 0;
         }
       }
+
+      #mini {
+        position: absolute;
+        top: 8px;
+        right: 9px;
+        width: 78px;
+        height: 110px;
+        border: 2px solid var(--paper);
+        border-radius: 14px;
+        box-shadow: 0 2px 10px #0f373446;
+        touch-action: none;
+      }
+      @media (orientation: landscape) {
+        #mini {
+          width: 107px;
+          height: 73px;
+          top: 4px;
+          right: 5px;
+        }
+      }
+      #mini[hidden] {
+        display: none;
+      }
+      #fit {
+        background: var(--mint);
+      }
     </style>
   </head>
   <body>
@@ -513,7 +539,7 @@
       </nav>
     </header>
     <main>
-      <canvas id="map"></canvas>
+      <canvas id="map"></canvas><canvas id="mini" aria-label="Sleep om een wijk te bekijken" hidden></canvas>
       <div hidden id="note"></div>
     </main>
     <footer>
@@ -588,6 +614,7 @@
           notice("Opslaan lukt niet. Controleer je opslagruimte.");
         }
       }
+      let inspect = null;
       let planning = false,
         autoBuild = read("autoBuild", false);
       let S = read("game", null),
@@ -598,11 +625,11 @@
         modal = "",
         offline = "Offlinebestanden laden…",
         timer;
-      function notice(t) {
+      function notice(t, duration = 2400) {
         $("note").textContent = t;
         $("note").hidden = false;
         clearTimeout(timer);
-        timer = setTimeout(() => ($("note").hidden = true), 2400);
+        timer = setTimeout(() => ($("note").hidden = true), duration);
       }
       function unlock() {
         if (!sound) return;
@@ -626,10 +653,10 @@
         o.start();
         o.stop(t + len);
       }
-      const N = 35,
-        cell = (x, y) => (y + 17) * N + x + 17,
-        X = (a) => (a % N) - 17,
-        Y = (a) => Math.floor(a / N) - 17,
+      const N = 65,
+        cell = (x, y) => (y + 32) * N + x + 32,
+        X = (a) => (a % N) - 32,
+        Y = (a) => Math.floor(a / N) - 32,
         dist = (a, b) => Math.hypot(X(a) - X(b), Y(a) - Y(b)),
         edge = (a, b) => (a < b ? a + "_" + b : b + "_" + a),
         clamp = (v, l, h) => Math.max(l, Math.min(v, h)),
@@ -654,6 +681,95 @@
       }
       const pick = (a) => a[Math.floor(rnd() * a.length)],
         inside = (a) => Math.abs(X(a)) <= S.w && Math.abs(Y(a)) <= S.h;
+
+      // Unlock a district when there is enough activity, instead of enlarging the
+      // empty map every minute. Keep approximately the screen's portrait ratio.
+      const districts = [
+        [1, 6, 8],
+        [4, 7, 11],
+        [6, 8, 13],
+        [8, 9, 15],
+        [10, 10, 17],
+        [12, 11, 19],
+        [14, 12, 20],
+        [16, 13, 21],
+        [18, 14, 22],
+        [20, 15, 23],
+        [21, 16, 24],
+      ];
+      function unlockDistrict(count, force = false) {
+        let before = S.w + S.h;
+        for (let [threshold, w, h] of districts)
+          if (threshold <= count) {
+            S.w = Math.max(S.w, w);
+            S.h = Math.max(S.h, h);
+          }
+        if (force && before === S.w + S.h) {
+          S.w = Math.min(16, S.w + 1);
+          S.h = Math.min(24, S.h + 2);
+        }
+        if (before === S.w + S.h) return false;
+        dirty = true;
+        reframe = true;
+        return true;
+      }
+      // Terrain outside the original play area uses a separate seed stream.
+      function outskirts() {
+        let state = (S.seed ^ 0x1432ffab) >>> 0;
+        const roll = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+        for (let sign of [-1, 1]) {
+          let x = 0;
+          for (let i = -1; i <= 1; i++) if (S.terrain[cell(i, sign * 15)] === "water") x = i;
+          for (let j = 16; j <= 29; j++) {
+            x = clamp(x + Math.floor(roll() * 3) - 1, -3, 3);
+            S.terrain[cell(x, sign * j)] = "water";
+          }
+        }
+        for (let [x0, y0, r, wet] of [
+          [-7, 15, 1.8, 1],
+          [7, 17, 2, 0],
+          [6, -14, 1.8, 1],
+          [-5, -18, 2, 0],
+          [13, -6, 2, 0],
+          [-14, -3, 2, 1],
+          [-13, 9, 1.5, 0],
+          [14, 9, 1.7, 1],
+          [-9, 22, 2, 0],
+          [9, -22, 2, 1],
+          [-12, -15, 2, 0],
+          [5, 23, 1.7, 1],
+        ]) {
+          let x = x0 * S.side,
+            y = y0 + Math.floor(roll() * 3) - 1;
+          for (let i = -2; i <= 2; i++)
+            for (let j = -2; j <= 2; j++) {
+              let a = cell(x + i, y + j);
+              if (Math.hypot(i, j) > r + roll() * 0.35 || (Math.abs(X(a)) <= 11 && Math.abs(Y(a)) <= 13))
+                continue;
+              S.terrain[a] ??= wet ? "water" : "hill";
+            }
+        }
+      }
+      function migrateMap() {
+        // Re-index every old tile reference including both paused and moving vehicles.
+        const id = (a) => cell((a % 35) - 17, Math.floor(a / 35) - 17);
+        const remap = (map) => Object.fromEntries(Object.entries(map).map(([k, v]) => [id(+k), v]));
+        S.terrain = remap(S.terrain);
+        S.junction = remap(S.junction);
+        S.net = Object.fromEntries(
+          Object.entries(S.net).map(([k, v]) => [edge(...k.split("_").map(Number).map(id)), v]),
+        );
+        for (let d of [...S.homes, ...S.shops]) d.a = id(d.a);
+        for (let c of [...S.cars, ...(S.planCars || [])]) {
+          c.home = id(c.home);
+          c.dest = id(c.dest);
+          c.path = c.path.map(id);
+        }
+        S.edition = 6;
+        outskirts();
+        unlockDistrict(S.shops.length);
+        if (S.shops.length >= 13) S.nextShop = Math.max(S.nextShop, S.t + 25);
+      }
       function start(
         daily = false,
         seed = daily ? dateKey() : crypto.getRandomValues(new Uint32Array(1))[0],
@@ -667,7 +783,7 @@
           w: 6,
           h: 8,
           score: 0,
-          edition: 3,
+          edition: 6,
           roads: 28,
           stock: { bridge: 1, tunnel: 1, ring: 0, light: 0, fast: 0 },
           terrain: {},
@@ -713,6 +829,7 @@
 
         // Each bank has room for a workplace, a service street and two approaches.
         for (let x = -6; x <= -2; x++) for (let y = -5; y <= 3; y++) delete S.terrain[cell(x * side, y)];
+        outskirts();
         let row = pick([-3, -2, -1]);
         for (let x = -6; x <= 6; x++)
           for (let y = -6; y <= 3; y++) if (S.terrain[cell(x, y)] === "hill") delete S.terrain[cell(x, y)];
@@ -723,8 +840,7 @@
         S.shops[0].pins = 1;
         S.shops[0].next = 6;
         resetCamera();
-        zoom = targetZoom();
-        boundCamera();
+        snapView();
         closePanel();
         save();
       }
@@ -741,13 +857,16 @@
             if (Math.abs(i) === 2 || j === -height || j === 1) out.push(a + i + j * N);
         return out;
       }
+      let rimCells = new Set();
       function onRim(a) {
-        return S.shops.some((d) => rim(d.a, d.big).includes(a));
+        return rimCells.has(a);
       }
       function bank(a) {
         return Math.sign(X(a) * S.side);
       }
       function rebuild(reset = true) {
+        reframe = true;
+        rimCells.clear();
         adj = new Map();
         blocked = new Set();
         ports = new Set();
@@ -755,6 +874,7 @@
         for (let d of S.shops) {
           for (let a of footprint(d.a, d.big)) blocked.add(a);
           ports.add(d.a + N);
+          for (let n of rim(d.a, d.big)) rimCells.add(n);
         }
         for (let [k, type] of Object.entries(S.net)) {
           let [a, b] = k.split("_").map(Number);
@@ -829,7 +949,8 @@
         cross = false,
         essential = false,
       ) {
-        if (S.homes.length >= 46) return false;
+        if (S.homes.length >= 72 || (!essential && S.homes.length >= 72 - (21 - S.shops.length)))
+          return false;
         let price = 0;
         if (a == null) {
           let limit = cross ? 9 : S.week <= 2 ? 5 : 7;
@@ -845,7 +966,7 @@
             if (essential && S.shops.length === 3 && bank(b) !== bank(dest.a)) continue;
             let mismatch = (bank(b) !== bank(dest.a)) !== cross;
             let cost =
-              Math.abs(delta - (cross ? 6 : 4)) +
+              Math.abs(delta - (cross ? 6 : essential && S.week >= 3 ? 3 : 4)) +
               rnd() * 1.7 +
               (mismatch ? 14 : 0) +
               (S.homes.some((h) => dist(h.a, b) < 1.5) ? 5 : 0);
@@ -864,13 +985,16 @@
           born: S.t,
         });
         dirty = true;
+        reframe = true;
         return { price, a };
       }
       function expandBusiness(color) {
         let original = S.shops.length;
         if (!addShop(color)) return false;
         let d = S.shops.at(-1),
-          cross = original === 1 || (S.week >= 3 && original % 2 === 0 && S.stock.bridge > 0);
+          cross =
+            original === 1 ||
+            (S.week >= 3 && original % 2 === 0 && S.stock.bridge > 0 && Math.abs(X(d.a)) <= 5);
         let home = addHome(color, undefined, d, cross, true);
         if (!home) {
           S.shops.pop();
@@ -878,7 +1002,9 @@
           return false;
         }
         // A new business can contribute a small construction allowance if stock runs low.
-        let grant = Math.max(0, home.price + 2 - S.roads);
+        let grant = Math.max(S.districtGrant || 0, home.price + 2 - S.roads);
+        S.lastGrant = grant;
+        delete S.districtGrant;
         if (grant) {
           S.roads += grant;
           if (undo.length) {
@@ -914,7 +1040,18 @@
           }
           if (!choices.length) return false;
           let preferred = choices.filter((b) => bank(b) === (S.shops.length % 2 ? 1 : -1));
-          a = pick(preferred.length ? preferred : choices);
+          let pool = preferred.length ? preferred : choices;
+          if (S.shops.length >= 3) {
+            // Grow along existing streets and settle newly unlocked areas in small steps.
+            let sites = pool.map((b) => {
+              let proximity = Math.min(...S.shops.map((d) => dist(b, d.a)));
+              let growth = Math.max(0, Math.abs(X(b)) - (S.w - 4), Math.abs(Y(b)) - (S.h - 4));
+              return { b, cost: Math.abs(proximity - 6) + rnd() * 3.5 - 0.55 * growth };
+            });
+            sites.sort((a, b) => a.cost - b.cost);
+            pool = sites.slice(0, Math.min(5, sites.length)).map((s) => s.b);
+          }
+          a = pick(pool);
         }
         dirty = true;
         S.shops.push({ color, a, big, pins: S.t ? 1 : 0, next: S.t + 4, born: S.t, alarm: 0 });
@@ -922,11 +1059,20 @@
         return true;
       }
       // Two rush periods per minute. Show the next affected business five seconds ahead.
+
+      // Limit demand by workplace age, independently of player connections.
+      // A four-tile two-car shuttle can handle roughly 28 pickups per minute.
+      function intervalFor(d) {
+        let age = Math.max(0, S.t - d.born);
+        let city = 6.25 - S.t * 0.013 - Math.min(1.05, Math.max(0, S.t - 95) * 0.011);
+        let ramp = 4.4 - 2.25 * clamp(age / 75, 0, 1);
+        return Math.max(d.big ? 2.18 : 2.48, city * (d.big ? 0.9 : 1), ramp);
+      }
       function rush() {
         let slot = Math.floor((S.t + 5) / 30),
           remaining = slot * 30 - S.t;
         if (slot < 1 || remaining < -12 || !S.shops.length) return null;
-        let pool = S.shops.filter((d) => d.born <= slot * 30 - 5);
+        let pool = S.shops.filter((d) => d.born <= slot * 30 - 25);
         return pool.length ? { remaining, shop: pool[(slot - 1) % pool.length] } : null;
       }
       function weeklyRoads(k) {
@@ -996,14 +1142,16 @@
         return best;
       }
       function dispatch() {
-        if (S.cars.length >= 64) return;
+        if (S.cars.length >= 88) return;
         let busy = {},
           claimed = {};
         for (let c of S.cars) {
           busy[c.home] = (busy[c.home] || 0) + 1;
           if (!c.back) claimed[c.dest] = (claimed[c.dest] || 0) + 1;
         }
-        for (let d of [...S.shops].sort((a, b) => b.pins - a.pins)) {
+        // Do not send all free cars to the stop with the most already assigned pickups.
+        const urgency = (d) => d.pins - (claimed[d.a] || 0) + d.alarm * 0.23;
+        for (let d of [...S.shops].sort((a, b) => urgency(b) - urgency(a))) {
           if (d.pins <= (claimed[d.a] || 0)) continue;
           let best,
             home,
@@ -1032,7 +1180,7 @@
               angle: null,
             });
             busy[home] = (busy[home] || 0) + 1;
-            if (S.cars.length >= 64) break;
+            if (S.cars.length >= 88) break;
           }
         }
       }
@@ -1306,8 +1454,6 @@
         if (S.t + 1e-8 >= 60 * S.week) {
           finishDrag();
           S.week++;
-          S.w = Math.min(11, S.w + 1);
-          S.h = Math.min(13, S.h + 1);
           S.bonusV2 = true;
           let first = S.week === 2 ? "bridge" : pick(keys);
           S.choice = [first, pick(keys.filter((k) => k !== first))];
@@ -1316,38 +1462,48 @@
           save();
           return;
         }
-        if (S.t >= S.nextShop && S.shops.length < 13 && !drag) {
-          let color = [0, 1, 2, 0, 3, 1, 4, 2, 3, 0, 4, 1, 2][S.shops.length];
+        if (S.t >= S.nextShop && S.shops.length < 21 && !drag && !pinch && miniTouch == null) {
+          let color = [0, 1, 2, 0, 3, 1, 4, 2, 3, 0, 4, 1, 2, 4, 3, 0, 2, 1, 4, 0, 3][S.shops.length];
+          let grew = unlockDistrict(S.shops.length + 1);
+          if (grew) S.districtGrant = 3;
           if (expandBusiness(color)) {
             S.nextShop = S.t + (S.shops.length === 2 ? 28 : Math.max(30, 40 - S.week));
+            if (grew)
+              notice(
+                "Nieuwe wijk · " + (2 * S.w + 1) + " × " + (2 * S.h + 1) + " · +" + S.lastGrant + " wegdelen",
+              );
             tone(392, 0.35);
             if (autoBuild) {
               enterBuild();
               focusNew(S.shops.at(-1));
               return;
             }
-          } else S.nextShop = S.t + 6;
+          } else {
+            if (!grew && unlockDistrict(S.shops.length + 1, true)) S.districtGrant = 3;
+            S.nextShop = S.t + 6;
+          }
         }
-        if (S.t >= S.nextHome && !drag) {
-          let d = [...S.shops].sort((a, b) => b.pins - a.pins || b.born - a.born)[0];
-          addHome(d.color, undefined, d, S.week > 1 && rnd() < 0.45);
+        if (S.t >= S.nextHome && !drag && !pinch && miniTouch == null) {
+          let demand = (d) => d.pins + d.alarm * 0.2 - S.cars.filter((c) => !c.back && c.dest === d.a).length;
+          for (let d of [...S.shops].sort((a, b) => demand(b) - demand(a) || b.born - a.born)) {
+            if (addHome(d.color, undefined, d, d.pins < 3 && S.week > 1 && rnd() < 0.35)) break;
+          }
           S.nextHome += 20;
         }
         let peak = rush();
         for (let d of S.shops) {
           if (peak?.shop === d && peak.remaining <= 0 && d.lastPeak !== Math.floor(S.t / 30)) {
             d.lastPeak = Math.floor(S.t / 30);
-            d.pins += S.week === 1 ? 1 : S.week >= 5 ? 3 : 2;
+            d.pins += S.week === 1 || S.t - d.born < 60 || !d.big ? 1 : 2;
             tone(330, 0.22);
           }
           if (S.t >= d.next) {
             d.pins++;
-            let interval = Math.max(2.05, 6.25 - S.t * 0.013 - Math.min(1.05, Math.max(0, S.t - 95) * 0.011));
+            let interval = intervalFor(d);
             d.next =
               S.t +
               interval *
-                (d.big ? 0.86 : 1) *
-                (peak?.shop === d && peak.remaining <= 0 ? (S.week < 3 ? 0.74 : 0.6) : 1) *
+                (peak?.shop === d && peak.remaining <= 0 ? (d.big ? 0.75 : 0.8) : 1) *
                 (0.93 + 0.14 * rnd());
           }
           if (d.pins >= 6) {
@@ -1371,12 +1527,20 @@
         traffic(step);
         fx = fx.filter((f) => S.t - f.t < 0.55);
       }
+      let reframe = true,
+        viewMode = "city",
+        miniTouch = null,
+        aim = null;
       let factor = 1,
         panX = 0,
         panY = 0,
         pinch = null,
         fingers = new Map();
       function resetCamera() {
+        viewMode = "city";
+        reframe = true;
+        miniTouch = null;
+        aim = null;
         factor = 1;
         panX = panY = 0;
         pinch = null;
@@ -1393,7 +1557,8 @@
         let d = urgent();
         if (!d.alarm && rush()) d = rush().shop;
         let [u, v] = xy(X(d.a), Y(d.a));
-        factor = Math.max(factor, 1.65);
+        viewMode = "manual";
+        factor = Math.min(7, Math.max(factor, 1.65, 32 / targetZoom()));
         zoom = targetZoom() * factor;
         panX = -u * zoom;
         panY = -v * zoom;
@@ -1403,17 +1568,84 @@
       $("clock").onkeydown = (e) => {
         if (e.key === "Enter" || e.key === " ") focusShop();
       };
+      // Full view includes all unlocked land. City view follows the occupied bounds.
+      // Manual framing stays anchored even when new land is unlocked.
+      function cityView() {
+        let minX = Infinity,
+          maxX = -Infinity,
+          minY = Infinity,
+          maxY = -Infinity;
+        function include(a) {
+          let [x, y] = xy(X(a), Y(a));
+          minX = Math.min(minX, x);
+          maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
+        }
+        for (let d of S.shops) for (let a of rim(d.a, d.big)) include(a);
+        for (let h of S.homes) include(h.a);
+        if (adj) for (let n of adj.keys()) include(n);
+        if (!isFinite(minX)) return { z: targetZoom(), x: 0, y: 0 };
+        let z = Math.max(targetZoom(), Math.min(48, W / (maxX - minX + 3.1), H / (maxY - minY + 3.1)));
+        let capX = Math.max(0, z * (land ? S.h + 0.9 : S.w + 0.8) - W / 2),
+          capY = Math.max(0, z * (land ? S.w + 0.8 : S.h + 0.9) - H / 2);
+        return {
+          z,
+          x: clamp((-(minX + maxX) * z) / 2, -capX, capX),
+          y: clamp((-(minY + maxY) * z) / 2, -capY, capY),
+        };
+      }
+      function updateAim() {
+        reframe = false;
+        if (viewMode === "manual") {
+          aim = null;
+          factor = zoom / targetZoom();
+          boundCamera();
+          return;
+        }
+        aim = viewMode === "city" ? cityView() : { z: targetZoom(), x: 0, y: 0 };
+      }
+      function snapView() {
+        if (!S || !W || !H) return;
+        updateAim();
+        if (aim) {
+          zoom = aim.z;
+          panX = aim.x;
+          panY = aim.y;
+          factor = zoom / targetZoom();
+          boundCamera();
+        }
+      }
+      function follow() {
+        if (drag || pinch || miniTouch != null) return;
+        if (reframe) updateAim();
+        if (viewMode === "manual" || !aim) return;
+        let delta = Math.max(Math.abs(zoom - aim.z) * 10, Math.abs(panX - aim.x), Math.abs(panY - aim.y));
+        if (delta < 0.001) return;
+        let k = delta < 0.4 ? 1 : 0.105;
+        zoom = mix(zoom, aim.z, k);
+        panX = mix(panX, aim.x, k);
+        panY = mix(panY, aim.y, k);
+        factor = zoom / targetZoom();
+        boundCamera();
+      }
       function boundCamera() {
         let x = Math.max(0, zoom * (land ? S.h + 0.9 : S.w + 0.8) - W / 2),
           y = Math.max(0, zoom * (land ? S.w + 0.8 : S.h + 0.9) - H / 2);
         panX = clamp(panX, -x, x);
         panY = clamp(panY, -y, y);
-        $("fit").textContent = Math.round(factor * 100) + "%";
+        let title =
+          viewMode === "city" ? "Stad" : viewMode === "all" ? "Kaart" : Math.round(factor * 100) + "%";
+        if ($("fit").textContent !== title) $("fit").textContent = title;
+        $("fit").setAttribute("aria-label", viewMode === "city" ? "Toon de hele kaart" : "Volg de stad");
+        $("mini").hidden = viewMode !== "manual" || factor < 1.08;
         dirty = true;
       }
       function magnify(k, x = 0, y = 0, px = x, py = y) {
         let old = zoom;
-        factor = clamp(k, 1, 4);
+        viewMode = k <= 1 ? "all" : "manual";
+        aim = null;
+        factor = clamp(k, 1, 7);
         zoom = targetZoom() * factor;
         panX = x - ((px - panX) * zoom) / old;
         panY = y - ((py - panY) * zoom) / old;
@@ -1421,7 +1653,18 @@
       }
       $("plus").onclick = () => magnify(factor * 1.35);
       $("minus").onclick = () => magnify(factor / 1.35);
-      $("fit").onclick = () => magnify(1);
+      $("fit").onclick = () => {
+        if (drag || pinch) return;
+        viewMode = viewMode === "city" ? "all" : "city";
+        reframe = true;
+        notice(
+          (viewMode === "city" ? "Stad automatisch volgen" : "Hele kaart") +
+            " · " +
+            (S.w * 2 + 1) +
+            " × " +
+            (S.h * 2 + 1),
+        );
+      };
       canvas.addEventListener(
         "wheel",
         (e) => {
@@ -1461,8 +1704,7 @@
         canvas.height = base.height = Math.round(H * D);
         if (S) {
           resetCamera();
-          zoom = targetZoom();
-          boundCamera();
+          snapView();
         }
         dirty = true;
       }
@@ -1477,7 +1719,7 @@
           x = (e.clientX - r.left - W / 2 - panX) / zoom,
           y = (e.clientY - r.top - H / 2 - panY) / zoom;
         let a = cell(Math.round(land ? y : x), Math.round(land ? -x : y));
-        if (Math.abs(x) > 16 || Math.abs(y) > 16) return -1;
+        if (Math.abs(x) > 30 || Math.abs(y) > 30) return -1;
         return a;
       }
       function frame(c) {
@@ -1575,7 +1817,10 @@
             );
             ctx.restore();
           }
+
         for (let a of landCells) {
+          let [u, v] = xy(X(a), Y(a));
+          if (Math.abs(u * zoom + panX) > W / 2 + zoom || Math.abs(v * zoom + panY) > H / 2 + zoom) continue;
           if (S.terrain[a] === "hill") {
             local(a, 1, true);
             let l = dark ? "#67807b" : "#c3c6b3";
@@ -1628,7 +1873,7 @@
               dot(x + 0.09, y - 0.09, 0.25, c);
               dot(x + 0.09, y - 0.15, 0.205, dark ? "#41685a" : "#d3e4bc");
             }
-            dot(x, y, 0.043, dark ? "#486064" : "#c7cdbc");
+            dot(x, y, Math.max(0.043, 0.72 / zoom), dark ? "#486064" : "#c7cdbc");
           }
         }
         for (let d of S.shops) line(d.a, d.a + N, colors[d.color], 0.36);
@@ -1677,12 +1922,163 @@
         let t = clamp((S.t - d.born) / 0.45, 0, 1);
         return d.born === 0 ? 1 : 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
       }
-      function paint() {
-        if (!drag && !pinch && Math.abs(zoom - targetZoom() * factor) > 0.001) {
-          zoom = mix(zoom, targetZoom() * factor, 0.055);
-          boundCamera();
-          dirty = true;
+      function inspectShop(d) {
+        if (inspect?.d === d) {
+          inspect = null;
+          $("note").hidden = true;
+          return;
         }
+        let homes = S.homes.filter((h) => h.color === d.color);
+        let connected = homes.filter((h) => route(h.a, d.a + N));
+        let cars = connected.reduce((sum, h) => sum + h.n, 0);
+        let incoming = S.cars.filter((c) => c.dest === d.a && !c.back).length;
+        inspect = { d, homes, connected };
+        notice(
+          connected.length +
+            "/" +
+            homes.length +
+            " huizen bereikbaar · " +
+            cars +
+            " auto’s · " +
+            incoming +
+            " onderweg naar dit bedrijf · basisvraag ≈ " +
+            Math.round(60 / intervalFor(d)) +
+            "/min",
+          8000,
+        );
+      }
+      function showHomes() {
+        let { d, homes, connected } = inspect;
+        local(d.a);
+        g.beginPath();
+        g.roundRect(-1.5, d.big ? -2.5 : -1.5, 3, d.big ? 3 : 2, 0.43);
+        g.lineWidth = 0.08;
+        g.strokeStyle = ink;
+        g.stroke();
+        g.restore();
+        for (let h of homes) {
+          let linked = connected.includes(h);
+          local(h.a, 1, true);
+          g.beginPath();
+          g.arc(0, 0, 0.62, 0, Math.PI * 2);
+          g.lineWidth = 0.09;
+          g.strokeStyle = linked ? "#17b788" : "#ed6846";
+          if (!linked) g.setLineDash([0.15, 0.095]);
+          g.stroke();
+          g.setLineDash([]);
+          dot(0.45, -0.44, 0.25, paper);
+          if (linked)
+            path(
+              [
+                [0.31, -0.44],
+                [0.41, -0.34],
+                [0.59, -0.54],
+              ],
+              "#07825f",
+              0.085,
+            );
+          else
+            path(
+              [
+                [0.33, -0.44],
+                [0.57, -0.44],
+              ],
+              "#c64025",
+              0.09,
+            );
+          g.restore();
+        }
+      }
+
+      let mini = $("mini"),
+        miniLayout = null;
+      function overview() {
+        if (mini.hidden || !mini.clientWidth) return;
+        let w = mini.clientWidth,
+          h = mini.clientHeight,
+          scale = Math.min((w - 7) / (2 * (land ? S.h : S.w) + 1), (h - 7) / (2 * (land ? S.w : S.h) + 1));
+        miniLayout = { w, h, scale };
+        let c = mini.getContext("2d");
+        if (mini.width !== Math.round(w * D) || mini.height !== Math.round(h * D)) {
+          mini.width = Math.round(w * D);
+          mini.height = Math.round(h * D);
+        }
+        c.setTransform(D, 0, 0, D, 0, 0);
+        c.fillStyle = ground;
+        c.fillRect(0, 0, w, h);
+        c.translate(w / 2, h / 2);
+        let point = (a) => xy(X(a), Y(a)).map((v) => v * scale);
+        c.fillStyle = water;
+        for (let a in S.terrain)
+          if (S.terrain[a] === "water" && inside(+a)) {
+            let [x, y] = point(+a);
+            c.fillRect(x - scale * 0.6, y - scale * 0.6, scale * 1.2, scale * 1.2);
+          }
+        c.lineWidth = 1.15;
+        c.strokeStyle = asphalt;
+        c.beginPath();
+        for (let [a, links] of adj)
+          for (let { v } of links)
+            if (a < v) {
+              c.moveTo(...point(a));
+              c.lineTo(...point(v));
+            }
+        c.stroke();
+        for (let h of S.homes) {
+          let [x, y] = point(h.a);
+          c.fillStyle = colors[h.color];
+          c.fillRect(x - 1, y - 1, 2, 2);
+        }
+        for (let d of S.shops) {
+          let [x, y] = point(d.a);
+          c.fillStyle = colors[d.color];
+          c.beginPath();
+          c.arc(x, y, Math.max(2.4, scale), 0, Math.PI * 2);
+          c.fill();
+          if (S.t - d.born < 12) {
+            c.lineWidth = 1.4;
+            c.strokeStyle = ink;
+            c.stroke();
+          }
+          if (d.alarm) {
+            c.lineWidth = 1.6;
+            c.strokeStyle = "#ff3d26";
+            c.stroke();
+          }
+        }
+        let k = scale / zoom;
+        c.beginPath();
+        c.rect(-w / 2, -h / 2, w, h);
+        c.rect((-W / 2 - panX) * k, (-H / 2 - panY) * k, W * k, H * k);
+        c.fillStyle = "#1029333d";
+        c.fill("evenodd");
+        c.strokeStyle = ink;
+        c.lineWidth = 1.45;
+        c.strokeRect((-W / 2 - panX) * k, (-H / 2 - panY) * k, W * k, H * k);
+      }
+      function navigateMini(e) {
+        if (!miniLayout || miniTouch !== e.pointerId) return;
+        let r = mini.getBoundingClientRect();
+        panX = ((r.left + r.width / 2 - e.clientX) * zoom) / miniLayout.scale;
+        panY = ((r.top + r.height / 2 - e.clientY) * zoom) / miniLayout.scale;
+        boundCamera();
+      }
+      mini.onpointerdown = (e) => {
+        if (drag || modal || pinch || miniTouch != null) return;
+        e.preventDefault();
+        miniTouch = e.pointerId;
+        mini.setPointerCapture(e.pointerId);
+        navigateMini(e);
+      };
+      mini.onpointermove = navigateMini;
+      mini.onlostpointercapture =
+        mini.onpointercancel =
+        mini.onpointerup =
+          (e) => {
+            if (e.pointerId === miniTouch) miniTouch = null;
+          };
+      function paint() {
+        follow();
         if (dirty) decor();
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.drawImage(base, 0, 0);
@@ -1791,7 +2187,7 @@
             if (land) g.rotate(-Math.PI / 2);
             let px = w / 2 - 0.22;
             if (d.pins) {
-              let r = Math.max(0.365, 13 / zoom);
+              let r = Math.max(0.365, Math.min(0.94, 12 / zoom));
               g.save();
               g.translate(px, -0.58);
               g.scale(r, r);
@@ -1820,6 +2216,7 @@
             }
             g.restore();
           }
+        if (planning && inspect) showHomes();
         for (let f of fx) {
           local(f.a, 1, true);
           g.globalAlpha = 1 - (S.t - f.t) / 0.55;
@@ -1899,9 +2296,11 @@
             g.restore();
           }
         }
+        overview();
         hud();
       }
       function setMode(m) {
+        inspect = null;
         mode = m;
         origin = null;
         hud(true);
@@ -2237,7 +2636,7 @@
         change();
       }
       function begin(e, tool) {
-        if (drag || modal || e.button > 0) return;
+        if (drag || modal || miniTouch != null || e.button > 0) return;
         if (tool) {
           if (!S.stock[tool]) {
             notice(labels[tool] + " is een weekbonus");
@@ -2248,6 +2647,23 @@
         let a = toCell(e);
         if (tool) a = -1;
         if (!tool && !inside(a)) return;
+        if (!tool && planning && mode === "road" && blocked.has(a)) {
+          let d = S.shops.find((d) => footprint(d.a, d.big).includes(a));
+          drag = {
+            id: e.pointerId,
+            last: a,
+            before: snapshot(),
+            study: d,
+            x: e.clientX,
+            y: e.clientY,
+            seen: new Set(),
+          };
+          return;
+        }
+        if (inspect) {
+          inspect = null;
+          $("note").hidden = true;
+        }
         if (!tool && mode === "road" && blocked.has(a)) {
           let d = S.shops.find((d) => footprint(d.a, d.big).includes(a));
           if (a === d.a) a += N;
@@ -2270,6 +2686,13 @@
       }
       function move(e) {
         if (!drag || drag.id !== e.pointerId) return;
+        if (drag.study) {
+          if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 10) return;
+          drag.last = drag.study.a + N;
+          drag.study = null;
+          inspect = null;
+          $("note").hidden = true;
+        }
         let b = toCell(e),
           a = drag.last;
         if (mode === "erase" && !drag.seen.size && (b !== a || e.type === "pointerup")) {
@@ -2303,6 +2726,11 @@
         if (!drag || (e && e.pointerId !== drag.id)) return;
         if (e?.type === "pointerup") {
           move(e);
+          if (drag.study) {
+            inspectShop(drag.study);
+            drag = null;
+            return;
+          }
           if (mode === "fast" && drag.ramp != null && inside(drag.last) && drag.ramp !== drag.last)
             origin = drag.ramp;
           if (mode === "move") movePart();
@@ -2338,7 +2766,7 @@
         drag = null;
       }
       canvas.onpointerdown = (e) => {
-        if (modal || e.button > 0 || fingers.size >= 2 || drag?.tool) return;
+        if (modal || miniTouch != null || e.button > 0 || fingers.size >= 2 || drag?.tool) return;
         e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2468,7 +2896,7 @@
         write("game", S);
       }
       function focusNew(d) {
-        if (factor > 1) {
+        if (viewMode === "manual" && factor > 1) {
           let [u, v] = xy(X(d.a), Y(d.a));
           panX = -u * zoom;
           panY = -v * zoom;
@@ -2489,6 +2917,7 @@
         save();
       }
       function closePanel() {
+        inspect = null;
         if (planning || S.planCars) {
           planning = false;
           delete S.planCars;
@@ -2531,10 +2960,10 @@
           para(
             "② Auto’s halen pins op. Na de terugrit scoor je een punt. Bij 6 pins heb je 24 seconden om de rij te verkorten.",
           );
-          para("③ Kies een brug of tunnel en tik op water of berg. Verschuif en zoom met twee vingers.");
           para(
-            "④ Pauzeer om te bouwen of te verplaatsen. In Menu kun je auto-pauze bij nieuwe bedrijven aanzetten.",
+            "③ Tik op Stad voor de hele kaart. Zoom met twee vingers en sleep op het kleine kaartje om te reizen.",
           );
+          para("④ Pauzeer om te bouwen. Tik dan op een bedrijf om te zien welke huizen het kunnen bereiken.");
           btn(
             read("tips", false) ? "Verder" : "Begin met tekenen",
             () => {
@@ -2679,7 +3108,23 @@
           }
           save();
         }
+        if (S.edition < 5) {
+          S.edition = 5;
+          if (!S.over) {
+            for (let d of S.shops) {
+              if (d.alarm > 0) d.alarm = 0;
+              d.next = Math.max(d.next, S.t + intervalFor(d));
+            }
+          }
+          save();
+        }
+        if (S.edition < 6) {
+          migrateMap();
+          save();
+        }
         rebuild();
+        resetCamera();
+        snapView();
         hud(true);
         if (S.planCars && !S.over && !S.choice) enterBuild();
         else panel(S.over ? "over" : S.choice ? "week" : read("tips", false) ? "pause" : "tips");
