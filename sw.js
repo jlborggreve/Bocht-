@@ -1,4 +1,4 @@
-const VERSION = "v6";
+const VERSION = "v9";
 const base = self.registration.scope,
   prefix = "bocht-" + base + "-",
   name = prefix + VERSION;

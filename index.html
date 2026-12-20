@@ -523,11 +523,99 @@
       #fit {
         background: var(--mint);
       }
+      #stat {
+        min-width: 44px;
+        min-height: 44px;
+        cursor: pointer;
+        border-radius: 12px;
+      }
+      #stat.active {
+        background: var(--mint);
+        box-shadow: inset 0 -4px #fe993a;
+      }
+      #panel {
+        max-height: 100%;
+        overflow: auto;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+      }
+      #panel * {
+        touch-action: pan-y;
+      }
+      #tools button[hidden] {
+        display: none;
+      }
+      #tools button {
+        font-size: 10px;
+      }
+      @media (max-width: 375px) {
+        #tools button {
+          font-size: 9px;
+        }
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        text-align: right;
+        padding: 7px 4px;
+        border-bottom: 1px solid #87999a45;
+      }
+      td:first-child {
+        text-align: left;
+      }
+      #veil {
+        grid-template-rows: minmax(0, 1fr);
+      }
+      #panel {
+        min-height: 0;
+      }
+      #panel button {
+        min-height: 44px;
+      }
+      #panel .town {
+        display: inline-flex;
+        vertical-align: top;
+        flex-direction: column;
+        align-items: flex-start;
+        height: auto;
+        gap: 3px;
+        padding: 9px 16px;
+      }
+      .town span {
+        font-size: 12px;
+        opacity: 0.76;
+        font-weight: 500;
+      }
+      #panel canvas,
+      #panel img#photo {
+        display: block;
+        width: 100%;
+        max-height: 42dvh;
+        object-fit: contain;
+        border-radius: 14px;
+      }
+      #panel input {
+        width: 100%;
+        height: 44px;
+        touch-action: none;
+        accent-color: #219c87;
+      }
+      #panel a {
+        color: inherit;
+        display: block;
+        padding: 14px;
+        text-align: center;
+      }
     </style>
   </head>
   <body>
     <header>
-      <div id="stat"><span id="logo"></span><span id="score">0</span></div>
+      <div id="stat" role="button" aria-label="Verkeersdrukte" tabindex="0">
+        <span id="logo"></span><span id="score">0</span>
+      </div>
       <div id="clock" role="button" aria-label="Toon dringendste bestemming" tabindex="0">
         <div id="week"></div>
         <div id="track"><div id="bar"></div></div>
@@ -573,6 +661,11 @@
         tunnel: "M3 20V12a9 9 0 0 1 18 0v8h-4v-8a5 5 0 0 0-10 0v8z",
         ring: "M12 4a8 8 0 1 0 8 8M9 1l4 3-4 3M4 12H1m11 8v3m-3-11a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
         light: "M7 5q0-2 2-2h6q2 0 2 2v12q0 2-2 2H9q-2 0-2-2zM12 7h.1M12 11h.1M12 15h.1M12 19v3",
+        wide: "M3 4v16M21 4v16M12 4v16M7 6v2m0 7v2M17 6v2m0 7v2",
+        viaduct: "M2 9h20M2 15h20M9 2v4m6-4v4M9 18v4m6-4v4",
+        garage: "M2 20V9l10-6 10 6v11H2M6 20v-8h12v8M6 16h12",
+        second: "M4 20V4h10v16M12 12h10M17 7v10",
+        turn: "M5 18V8h14m-5-5 5 5-5 5",
         fast: "M5 21 9 3m10 18L15 3M2 9h20M4 9v4m16-4v4M12 13v2m0 4v2",
       };
       const icon = (k) =>
@@ -588,9 +681,19 @@
           ring: "Rotonde",
           light: "Stoplicht",
           fast: "Snelweg",
+          wide: "Vierbaans",
+          viaduct: "Viaduct",
+          garage: "Garage",
+          second: "Ingang +",
+          turn: "Verleg",
         },
         keys = Object.keys(labels);
       const help = {
+        wide: "Sleep over maximaal zes aangesloten wegen voor vier rijstroken",
+        viaduct: "Tik op een weg waar een tweede weg haaks overheen moet",
+        garage: "Tik op een huis voor één extra auto",
+        second: "Tik naast een bedrijf voor een tweede ingang",
+        turn: "Tik op een vrije zijde om de hoofdingang te verplaatsen",
         bridge: "Tik op water of sleep van oever naar oever",
         tunnel: "Tik op een heuvel of sleep er dwars doorheen",
         ring: "Plaats op een kruispunt met minstens 3 wegen",
@@ -614,7 +717,170 @@
           notice("Opslaan lukt niet. Controleer je opslagruimte.");
         }
       }
-      let inspect = null;
+      let inspect = null,
+        heat = false;
+      const house = (a) => S.homes.find((h) => h.a === a);
+      const terminal = (a) => house(a) && adj.has(a);
+      const openFor = (d) => !d.opens || S.t >= d.opens;
+      let toolPage = 0,
+        dryRun = false,
+        trialStats = null;
+      const extras = ["wide", "viaduct", "garage", "second", "turn"];
+      function prepare() {
+        S.mods ??= { doors: {}, garages: {}, wide: {} };
+        for (let k of extras) S.stock[k] ??= 0;
+      }
+      function gates(d) {
+        return [gate(d), S.mods?.doors[d.a]?.extra].filter((n) => n != null);
+      }
+      function bestTrip(a, d) {
+        let best = null;
+        if (d)
+          for (let entrance of gates(d)) {
+            let r = route(a, entrance);
+            if (r && r.nodes.length > 1 && (!best || r.cost < best.cost)) best = r;
+          }
+        return best;
+      }
+      function countCars(h) {
+        return h.n + (S.mods?.garages[h.a] ? 1 : 0);
+      }
+      function onDeck(t) {
+        return t === "fast" || t === "viaduct";
+      }
+      function gate(d) {
+        return S.mods?.doors[d.a]?.main ?? d.a + N;
+      }
+      function monitor(d) {
+        let span = Math.min(60, S.t - (d.tracking ?? S.t)),
+          trips = (d.rounds || []).filter((r) => r[0] >= S.t - 60);
+        let seconds = trips.length ? trips.reduce((a, r) => a + r[1], 0) / trips.length : 0;
+        let rate = 60 / intervalFor(d),
+          need = Math.ceil((seconds * rate) / 60);
+        let pickups = (d.collections || []).filter((t) => t >= S.t - 60).length;
+        return [
+          Math.round(rate) + " gevraagd/min",
+          span >= 5 ? pickups + " opgehaald in " + Math.round(span) + " s" : "meting gestart",
+          seconds ? seconds.toFixed(1) + " s retour · ca. " + need + " auto’s nodig" : "nog geen retourtijd",
+        ].join(" · ");
+      }
+      function addSample(d, key, value) {
+        let data = (d[key] ??= []);
+        data.push(value);
+        while (data.length && (Array.isArray(data[0]) ? data[0][0] : data[0]) < S.t - 60) data.shift();
+      }
+      function adaptSignals() {
+        let queues = {};
+        for (let car of S.cars) {
+          let s = segment(car);
+          if (S.junction[s.b] !== "light" || s.len - car.p > 1.5) continue;
+          let q = (queues[s.b] ??= [0, 0]);
+          q[+(Math.abs(s.dy) > 0.7)] += 1 + car.wait;
+        }
+        S.signals ??= {};
+        for (let a in S.junction)
+          if (S.junction[a] === "light") {
+            let q = queues[a] || [0, 0],
+              l = (S.signals[a] ??= { axis: +(q[1] > q[0]), since: S.t });
+            if (l.switchAt) {
+              if (S.t >= l.switchAt) {
+                l.axis = 1 - l.axis;
+                l.since = S.t;
+                delete l.switchAt;
+              }
+            } else if (
+              q[1 - l.axis] &&
+              S.t - l.since >= (q[l.axis] ? 1.45 : 0.35) &&
+              (q[1 - l.axis] > q[l.axis] || S.t - l.since >= 4.5)
+            )
+              l.switchAt = S.t + 0.42;
+          }
+      }
+      function sampleRoads() {
+        if ((S.sampleAt || 0) > S.t) return;
+        S.sampleAt = S.t + 0.25;
+        S.flow ??= {};
+        for (let [k, f] of Object.entries(S.flow)) {
+          if (!S.net[k] || S.t - f.t > 30) {
+            delete S.flow[k];
+            continue;
+          }
+          f.count *= 0.97;
+          f.slow *= 0.97;
+        }
+        for (let c of S.cars) {
+          let s = segment(c),
+            f = (S.flow[s.k] ??= { count: 0, slow: 0 });
+          f.count++;
+          f.slow += 1 - Math.min(1, c.v / vmax(s.type));
+          f.t = S.t;
+        }
+      }
+      function highlight(a, b, color, w) {
+        let k = edge(a, b),
+          len = dist(a, b),
+          pts = [];
+        for (let i = 0; i <= 12; i++) {
+          let [u, v] = onDeck(S.net[k]) ? lift(a, b, (len * i) / 12) : [0, 0];
+          pts.push([mix(X(a), X(b), i / 12) + u, mix(Y(a), Y(b), i / 12) + v]);
+        }
+        path(pts, color, w);
+        return pts;
+      }
+      function overlay() {
+        if (heat)
+          for (let [k, f] of Object.entries(S.flow || {})) {
+            if (!S.net[k]) continue;
+            let [a, b] = k.split("_").map(Number),
+              ratio = f.slow / Math.max(0.5, f.count);
+            highlight(
+              a,
+              b,
+              ratio > 0.65 ? "#ef372a" : ratio > 0.4 ? "#fa8214" : ratio > 0.22 ? "#ffcf31" : "#1ac487",
+              0.21,
+            );
+          }
+        if (inspect) {
+          let drawn = new Set();
+          for (let c of S.cars)
+            if (c.dest === inspect.d.a) {
+              for (let i = c.i; i < c.path.length - 1; i++) {
+                let a = c.path[i],
+                  b = c.path[i + 1],
+                  id = a + "-" + b;
+                if (drawn.has(id)) continue;
+                drawn.add(id);
+                let p = highlight(a, b, c.back ? "#ffc556" : "#23dfde", 0.16);
+                g.save();
+                g.translate(...p[6]);
+                g.rotate(Math.atan2(p[7][1] - p[5][1], p[7][0] - p[5][0]));
+                path(
+                  [
+                    [-0.1, -0.12],
+                    [0.08, 0],
+                    [-0.1, 0.12],
+                  ],
+                  "#153942",
+                  0.069,
+                );
+                g.restore();
+              }
+            }
+        }
+      }
+      function toggleHeat() {
+        heat = !heat;
+        inspect = null;
+        hud(true);
+        notice(
+          heat
+            ? "Vertraging · groen vlot, geel traag, oranje file, rood stilstand. Grijs = geen recente meting."
+            : "Normale kaart",
+          4000,
+        );
+      }
+      $("stat").onclick = toggleHeat;
+
       let planning = false,
         autoBuild = read("autoBuild", false);
       let S = read("game", null),
@@ -640,6 +906,7 @@
       }
       document.addEventListener("pointerdown", unlock, { passive: true });
       function tone(hz, len = 0.14) {
+        if (dryRun) return;
         if (!audio || !sound || document.hidden) return;
         let o = audio.createOscillator(),
           v = audio.createGain(),
@@ -770,9 +1037,137 @@
         unlockDistrict(S.shops.length);
         if (S.shops.length >= 13) S.nextShop = Math.max(S.nextShop, S.t + 25);
       }
+      const worlds = [
+        ["IJsselvallei", "Rivier en uiterwaarden", "#f5f3e8", "#a3dede", "#172b30", "#255e70", 392],
+        ["Veluwezoom", "Heuvelruggen en heide", "#f6ecde", "#9ed5c6", "#272735", "#25605d", 330],
+        ["Polderstad", "Rechte sloten en lange akkers", "#edf2da", "#9bd6e1", "#172f2a", "#235c6b", 440],
+        ["Waddeneilanden", "Zandbanken en brede geulen", "#fff2d6", "#84d6d4", "#252d36", "#126270", 523],
+        ["Havenstad", "Kades en diepe insteekhavens", "#e8eced", "#94c8e3", "#1e2735", "#2b516e", 294],
+        ["Grachtengordel", "Een binnenstad met singels", "#f4e8df", "#95d6c9", "#30252f", "#285963", 349],
+      ];
+      const rules = {
+        classic: "Klassiek",
+        easy: "Ontspannen",
+        expert: "Expert",
+        rescue: "Stadsplanner",
+        daily: "Daguitdaging",
+      };
+      let choiceWorld = 0,
+        waveCells = [];
+      function landscape() {
+        const id = S.world;
+        if (!id) return;
+        let side = S.side;
+        for (let x = -17; x <= 17; x++)
+          for (let y = -25; y <= 25; y++) {
+            let a = cell(side * x, y),
+              u = Math.abs(x),
+              v = Math.abs(y);
+            if (id === 1) {
+              if (u >= 4 && v >= 5 && S.terrain[a] === "water") delete S.terrain[a];
+              if ((u === 6 || u === 12) && v >= 5 && (y + 30 + x) % 7 < 4) S.terrain[a] = "hill";
+              continue;
+            }
+            delete S.terrain[a];
+            let wet = x === 0;
+            if (id === 2)
+              wet ||= u === 8 || u === 15 || ((y === 6 || y === -9 || v === 18) && u > 2 && u % 7 !== 5);
+            if (id === 3)
+              wet ||=
+                (v >= 5 && v % 9 < 2 && u < 14) || (u === 9 && v > 3) || ((v === 4 || v === 13) && u < 3);
+            if (id === 4)
+              wet ||=
+                (x >= 0 && x <= 1) ||
+                (x >= 2 && x <= 6 && [5, -7, 11, -14].includes(y)) ||
+                (x <= -8 && v % 7 < 2);
+            if (id === 5)
+              wet ||= [7, 14, 21].includes(Math.max(u, v)) && Math.min(u, v) > 1 && Math.min(u, v) % 7 !== 4;
+            if (wet) S.terrain[a] = "water";
+          }
+        if (id === 1) S.stock.tunnel++;
+        else S.stock.bridge++;
+      }
+      function rescue() {
+        S.shops = [];
+        S.homes = [];
+        S.nextHome = S.nextShop = 1e8;
+        for (let x = -6; x <= 6; x++)
+          for (let y = -5; y <= 5; y++) {
+            let a = cell(x, y);
+            if (!x) S.terrain[a] = "water";
+            else delete S.terrain[a];
+          }
+        rebuild();
+        function link(x, y, u, v) {
+          S.net[edge(cell(x, y), cell(u, v))] = Math.abs(u - x) > 1 ? "bridge" : "road";
+        }
+        for (let i of [-1, 1]) {
+          let color = +(i === 1);
+          addShop(color, cell(4 * i, -3));
+          for (let x of [3, 4, 5]) {
+            addHome(color, cell(-x * i, 4));
+            S.homes.at(-1).n = 2;
+            link(-x * i, 4, -x * i, 3);
+          }
+          for (let y = -2; y < 3; y++) link(4 * i, y, 4 * i, y + 1);
+          for (let x = 1; x < 4; x++) link(x * i, 0, (x + 1) * i, 0);
+          for (let x = 3; x < 5; x++) link(x * i, 3, (x + 1) * i, 3);
+          S.shops.at(-1).pins = 5;
+        }
+        link(-1, 0, 1, 0);
+        rebuild();
+        S.roads = 15;
+        S.stock = { ...S.stock, bridge: 1, ring: 1, light: 1, fast: 1 };
+      }
+      function recordKey() {
+        return "high-" + (S.world || 0) + "-" + (S.rule || "classic");
+      }
+      function checkpoint() {
+        if (!S.practice && S.rule !== "easy") write("checkpoint", S);
+      }
+      function remember() {
+        let h = (S.history ??= []);
+        h.push({
+          score: S.score,
+          t: Math.round(S.t),
+          roads: Object.keys(S.net),
+          homes: S.homes.map((x) => [x.a, x.color]),
+          shops: S.shops.map((x) => [x.a, x.color]),
+        });
+        if (h.length > 24) h.shift();
+      }
+      function restoreWeek(cp) {
+        S = cp;
+        S.practice = true;
+        planning = false;
+        undo = [];
+        drag = null;
+        fx = [];
+        inspect = null;
+        heat = false;
+        loadMap.clear();
+        prepare();
+        rebuild();
+        resetCamera();
+        snapView();
+        enterBuild();
+        hud(true);
+        notice("Oefenronde · geen record");
+      }
+      function endRun(won = false) {
+        finishDrag();
+        S.over = true;
+        S.won = won;
+        remember();
+        save();
+        tone(won ? 659 : 147, 0.6);
+        panel("over");
+      }
       function start(
         daily = false,
         seed = daily ? dateKey() : crypto.getRandomValues(new Uint32Array(1))[0],
+        world = 0,
+        rule = "classic",
       ) {
         S = {
           seed,
@@ -783,7 +1178,10 @@
           w: 6,
           h: 8,
           score: 0,
-          edition: 6,
+          edition: 9,
+          world: daily ? seed % 6 : world,
+          rule: daily ? "daily" : rule,
+          history: [],
           roads: 28,
           stock: { bridge: 1, tunnel: 1, ring: 0, light: 0, fast: 0 },
           terrain: {},
@@ -796,7 +1194,10 @@
           nextHome: 36,
           serial: 0,
         };
+        prepare();
         planning = false;
+        toolPage = 0;
+        heat = false;
         undo = [];
         fx = [];
         drag = null;
@@ -830,6 +1231,7 @@
         // Each bank has room for a workplace, a service street and two approaches.
         for (let x = -6; x <= -2; x++) for (let y = -5; y <= 3; y++) delete S.terrain[cell(x * side, y)];
         outskirts();
+        landscape();
         let row = pick([-3, -2, -1]);
         for (let x = -6; x <= 6; x++)
           for (let y = -6; y <= 3; y++) if (S.terrain[cell(x, y)] === "hill") delete S.terrain[cell(x, y)];
@@ -839,6 +1241,13 @@
         addHome(0, cell(-5 * side, 3));
         S.shops[0].pins = 1;
         S.shops[0].next = 6;
+        if (S.rule === "expert") S.roads = 23;
+        if (S.rule === "easy") S.roads = 45;
+        if (S.rule === "rescue") rescue();
+        inspect = null;
+        remember();
+        checkpoint();
+        tone(worlds[S.world][6], 0.35);
         resetCamera();
         snapView();
         closePanel();
@@ -873,7 +1282,7 @@
         if (reset) cache = new Map();
         for (let d of S.shops) {
           for (let a of footprint(d.a, d.big)) blocked.add(a);
-          ports.add(d.a + N);
+          for (let n of gates(d)) ports.add(n);
           for (let n of rim(d.a, d.big)) rimCells.add(n);
         }
         for (let [k, type] of Object.entries(S.net)) {
@@ -929,13 +1338,13 @@
               )
                 continue;
             }
-            if (!m[flag].has(b)) {
+            if (!house(b) && !m[flag].has(b)) {
               m[flag].set(b, n + 1);
               q.push([b, flag, n + 1]);
             }
           }
           for (let e of adj.get(a) || [])
-            if (e.type !== "road" && !m[used].has(e.v)) {
+            if (!house(e.v) && e.type !== "road" && !m[used].has(e.v)) {
               m[used].set(e.v, n + 1);
               q.push([e.v, used, n + 1]);
             }
@@ -954,7 +1363,7 @@
         let price = 0;
         if (a == null) {
           let limit = cross ? 9 : S.week <= 2 ? 5 : 7;
-          let [local, across] = buildDistances(dest.a + N, cross && S.stock.bridge > 0, limit);
+          let [local, across] = buildDistances(gate(dest), cross && S.stock.bridge > 0, limit);
           let best = Infinity;
           for (let b of options()) {
             if (!free(b) || onRim(b)) continue;
@@ -1001,6 +1410,13 @@
           rebuild(false);
           return false;
         }
+        d.opens = S.t + 15;
+        d.pins = 0;
+        d.next = d.opens;
+        d.born = d.opens;
+        d.tracking = d.opens;
+        let h = house(home.a);
+        if (h) h.opens = d.opens;
         // A new business can contribute a small construction allowance if stock runs low.
         let grant = Math.max(S.districtGrant || 0, home.price + 2 - S.roads);
         S.lastGrant = grant;
@@ -1066,7 +1482,10 @@
         let age = Math.max(0, S.t - d.born);
         let city = 6.25 - S.t * 0.013 - Math.min(1.05, Math.max(0, S.t - 95) * 0.011);
         let ramp = 4.4 - 2.25 * clamp(age / 75, 0, 1);
-        return Math.max(d.big ? 2.18 : 2.48, city * (d.big ? 0.9 : 1), ramp);
+        return (
+          (S.rule === "expert" ? 0.86 : S.rule === "easy" ? 1.25 : S.rule === "rescue" ? 1.24 : 1) *
+          Math.max(d.big ? 2.18 : 2.48, city * (d.big ? 0.9 : 1), ramp)
+        );
       }
       function rush() {
         let slot = Math.floor((S.t + 5) / 30),
@@ -1112,7 +1531,7 @@
                   : adj.get(v).length > 2
                     ? 0.24
                     : 0;
-            let t = cost.get(u) + len / vmax(type) + delay + (avoid.has(k) ? 1 : 0);
+            let t = cost.get(u) + len / (S.mods.wide[k] ? 2.52 : vmax(type)) + delay + (avoid.has(k) ? 1 : 0);
             if (t < (cost.get(v) ?? Infinity)) {
               cost.set(v, t);
               prev.set(v, u);
@@ -1152,13 +1571,13 @@
         // Do not send all free cars to the stop with the most already assigned pickups.
         const urgency = (d) => d.pins - (claimed[d.a] || 0) + d.alarm * 0.23;
         for (let d of [...S.shops].sort((a, b) => urgency(b) - urgency(a))) {
-          if (d.pins <= (claimed[d.a] || 0)) continue;
+          if (!openFor(d) || d.pins <= (claimed[d.a] || 0)) continue;
           let best,
             home,
             price = Infinity;
           for (let h of S.homes)
-            if (h.color === d.color && (busy[h.a] || 0) < h.n) {
-              let r = route(h.a, d.a + N);
+            if (openFor(h) && h.color === d.color && (busy[h.a] || 0) < countCars(h)) {
+              let r = bestTrip(h.a, d);
               if (r && r.cost < price) {
                 best = r;
                 price = r.cost;
@@ -1168,6 +1587,7 @@
           if (best != null) {
             S.cars.push({
               id: ++S.serial,
+              depart: S.t,
               home,
               dest: d.a,
               color: d.color,
@@ -1199,8 +1619,9 @@
         let x = mix(X(a), X(b), u),
           y = mix(Y(a), Y(b), u);
         // Blend incoming and outgoing lane centres at a turn.
-        let ox = -dy * 0.124,
-          oy = dx * 0.124;
+        let lane = S.mods.wide[s.k] && c.id % 2 ? 0.338 : 0.124;
+        let ox = -dy * lane,
+          oy = dx * lane;
         let entering = c.p < 0.4,
           node = entering ? a : b,
           other = c.path[c.i + (entering ? -1 : 2)],
@@ -1229,9 +1650,8 @@
         return [x + ox, y + oy];
       }
       function phase(a, vertical) {
-        let t = (S.t + (a % 4)) % 6;
-        if (t < 3 !== vertical) return 0;
-        return t % 3 < 2.55 ? 2 : 1;
+        let l = S.signals?.[a];
+        return (l?.axis ?? 0) !== +vertical ? 0 : l?.switchAt ? 1 : 2;
       }
       const green = (a, vertical) => phase(a, vertical) === 2;
       function signals(a) {
@@ -1325,6 +1745,7 @@
         g.restore();
       }
       function traffic(dt) {
+        adaptSignals();
         let grid = new Map(),
           locks = new Map(),
           front = new Map(),
@@ -1348,7 +1769,7 @@
         for (let { c, s, x, y, key } of data) {
           let { a, b, dx, dy, len, type } = s,
             left = len - c.p,
-            limit = vmax(type),
+            limit = S.mods.wide[s.k] ? 2.52 : vmax(type),
             target = limit;
           let junction = (adj.get(b)?.length || 0) > 2,
             kind = S.junction[b];
@@ -1368,11 +1789,9 @@
                 if (z.c === c) continue;
                 let same = s.k === z.s.k && a === z.s.a,
                   forward = (z.x - x) * dx + (z.y - y) * dy;
-                if (
-                  !same &&
-                  (type === "fast" || z.s.type === "fast" || type === "tunnel" || z.s.type === "tunnel")
-                )
+                if (!same && (onDeck(type) || onDeck(z.s.type) || type === "tunnel" || z.s.type === "tunnel"))
                   continue;
+                if (same && S.mods.wide[s.k] && z.c.id % 2 !== c.id % 2 && left > 0.65) continue;
                 if (same) forward = z.c.p - c.p;
                 if (forward < 0 || (forward === 0 && z.c.id > c.id) || forward > 1.3) continue;
                 if (
@@ -1402,11 +1821,19 @@
             if (c.i === c.path.length - 1) {
               if (c.back) {
                 S.score++;
+                if (dryRun && c.depart != null) trialStats.times.push(S.t - c.depart);
+                if (c.depart != null)
+                  addSample(
+                    S.shops.find((d) => d.a === c.dest),
+                    "rounds",
+                    [S.t, S.t - c.depart],
+                  );
                 remove.add(c);
                 tone(659, 0.1);
               } else {
                 let d = S.shops.find((d) => d.a === c.dest);
                 d.pins--;
+                addSample(d, "collections", S.t);
                 if (d.pins < 6) d.alarm = 0;
                 fx.push({ a: d.a, t: S.t, color: d.color });
                 tone(493);
@@ -1440,8 +1867,8 @@
         S.cars = S.cars.filter((c) => {
           let s = segment(c);
           if (!s.type) return false;
-          let end = c.back ? c.home : c.dest + N,
-            r = route(s.b, end);
+          let d = S.shops.find((d) => d.a === c.dest);
+          let r = c.back ? route(s.b, c.home) : gates(d).includes(s.b) ? { nodes: [s.b] } : bestTrip(s.b, d);
           if (!r) return false;
           c.path = [s.a, ...r.nodes];
           c.i = 0;
@@ -1451,18 +1878,28 @@
       const step = 1 / 60;
       function tick() {
         S.t += step;
-        if (S.t + 1e-8 >= 60 * S.week) {
+        if (!dryRun && S.t + 1e-8 >= 60 * S.week) {
+          if (S.rule === "rescue" && S.week >= 5) {
+            endRun(true);
+            return;
+          }
           finishDrag();
+          remember();
           S.week++;
+          if (S.rule === "rescue") {
+            checkpoint();
+            save();
+            return;
+          }
           S.bonusV2 = true;
-          let first = S.week === 2 ? "bridge" : pick(keys);
-          S.choice = [first, pick(keys.filter((k) => k !== first))];
+          let first = S.week === 2 ? "bridge" : pick(keys.slice(0, 5));
+          S.choice = [first, pick(extras)];
           tone(784, 0.4);
           panel("week");
           save();
           return;
         }
-        if (S.t >= S.nextShop && S.shops.length < 21 && !drag && !pinch && miniTouch == null) {
+        if (!dryRun && S.t >= S.nextShop && S.shops.length < 21 && !drag && !pinch && miniTouch == null) {
           let color = [0, 1, 2, 0, 3, 1, 4, 2, 3, 0, 4, 1, 2, 4, 3, 0, 2, 1, 4, 0, 3][S.shops.length];
           let grew = unlockDistrict(S.shops.length + 1);
           if (grew) S.districtGrant = 3;
@@ -1483,7 +1920,7 @@
             S.nextShop = S.t + 6;
           }
         }
-        if (S.t >= S.nextHome && !drag && !pinch && miniTouch == null) {
+        if (!dryRun && S.t >= S.nextHome && !drag && !pinch && miniTouch == null) {
           let demand = (d) => d.pins + d.alarm * 0.2 - S.cars.filter((c) => !c.back && c.dest === d.a).length;
           for (let d of [...S.shops].sort((a, b) => demand(b) - demand(a) || b.born - a.born)) {
             if (addHome(d.color, undefined, d, d.pins < 3 && S.week > 1 && rnd() < 0.35)) break;
@@ -1492,6 +1929,8 @@
         }
         let peak = rush();
         for (let d of S.shops) {
+          if (!openFor(d)) continue;
+          d.tracking ??= S.t;
           if (peak?.shop === d && peak.remaining <= 0 && d.lastPeak !== Math.floor(S.t / 30)) {
             d.lastPeak = Math.floor(S.t / 30);
             d.pins += S.week === 1 || S.t - d.born < 60 || !d.big ? 1 : 2;
@@ -1506,16 +1945,10 @@
                 (peak?.shop === d && peak.remaining <= 0 ? (d.big ? 0.75 : 0.8) : 1) *
                 (0.93 + 0.14 * rnd());
           }
-          if (d.pins >= 6) {
+          if (d.pins >= 6 && S.rule !== "easy") {
             d.alarm += step;
-            if (d.alarm >= 24) {
-              finishDrag();
-              S.over = true;
-              write("best", Math.max(read("best", 0), S.score));
-              if (S.daily) write("d" + S.seed, Math.max(read("d" + S.seed, 0), S.score));
-              tone(147, 0.6);
-              panel("over");
-              save();
+            if (d.alarm >= 24 && !dryRun) {
+              endRun();
               return;
             }
           }
@@ -1525,6 +1958,7 @@
           dispatch();
         }
         traffic(step);
+        sampleRoads();
         fx = fx.filter((f) => S.t - f.t < 0.55);
       }
       let reframe = true,
@@ -1777,10 +2211,11 @@
       }
       function decor() {
         let dark = theme.matches;
-        ground = dark ? "#172b30" : "#f5f3e8";
+        let palette = worlds[S.world || 0];
+        ground = palette[dark ? 4 : 2];
         ink = dark ? "#eef4e4" : "#193c40";
         paper = dark ? "#294448" : "#fffef9";
-        water = dark ? "#255e70" : "#a3dede";
+        water = palette[dark ? 5 : 3];
         asphalt = dark ? "#82979d" : "#506369";
         let b = base.getContext("2d");
         b.setTransform(1, 0, 0, 1, 0, 0);
@@ -1791,6 +2226,7 @@
           wet = Object.keys(S.terrain)
             .map(Number)
             .filter((a) => S.terrain[a] === "water");
+        waveCells = wet.filter((a) => inside(a) && a % 4 === 0);
         for (let [width, c] of [
           [1.24, dark ? "#214652" : "#d6ebe0"],
           [1.04, water],
@@ -1876,17 +2312,35 @@
             dot(x, y, Math.max(0.043, 0.72 / zoom), dark ? "#486064" : "#c7cdbc");
           }
         }
-        for (let d of S.shops) line(d.a, d.a + N, colors[d.color], 0.36);
+        for (let d of S.shops) for (let n of gates(d)) line(d.a, n, colors[d.color], 0.32);
         let links = Object.entries(S.net).map(([k, t]) => [...k.split("_").map(Number), t]);
         for (let [a, b, t] of links) if (t === "road") line(a, b, ground, 0.52);
-        for (let [a, b, t] of links) if (t === "road") line(a, b, asphalt, 0.405);
+        for (let [a, b, t] of links)
+          if (t === "road") line(a, b, asphalt, S.mods.wide[edge(a, b)] ? 0.92 : 0.405);
         for (let [a, b, t] of links) {
           if (t === "road") {
+            if (S.mods.wide[edge(a, b)]) {
+              let dx = (X(b) - X(a)) / dist(a, b),
+                dy = (Y(b) - Y(a)) / dist(a, b);
+              line(a, b, "#f2d89f", 0.055);
+              ctx.setLineDash([0.1, 0.14]);
+              for (let n of [-0.23, 0.23])
+                path(
+                  [
+                    [X(a) - dy * n, Y(a) + dx * n],
+                    [X(b) - dy * n, Y(b) + dx * n],
+                  ],
+                  "#ffffffaa",
+                  0.035,
+                );
+              ctx.setLineDash([]);
+              continue;
+            }
             if ((adj.get(a)?.length || 0) <= 2 && (adj.get(b)?.length || 0) <= 2)
               linePoint(a, b, 0.44, 0.56, "#ffffff8c", 0.035);
             continue;
           }
-          if (t === "fast") continue;
+          if (onDeck(t)) continue;
           if (t === "tunnel") {
             ctx.setLineDash([0.09, 0.16]);
             line(a, b, ink, 0.092);
@@ -1918,7 +2372,7 @@
         path([pt(l), pt(h)], c, w);
       }
       function pop(d) {
-        if (planning) return 1;
+        if (planning || d.opens) return 1;
         let t = clamp((S.t - d.born) / 0.45, 0, 1);
         return d.born === 0 ? 1 : 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
       }
@@ -1929,22 +2383,24 @@
           return;
         }
         let homes = S.homes.filter((h) => h.color === d.color);
-        let connected = homes.filter((h) => route(h.a, d.a + N));
-        let cars = connected.reduce((sum, h) => sum + h.n, 0);
+        let connected = homes.filter((h) => bestTrip(h.a, d));
+        let cars = connected.reduce((sum, h) => sum + countCars(h), 0);
         let incoming = S.cars.filter((c) => c.dest === d.a && !c.back).length;
         inspect = { d, homes, connected };
         notice(
-          connected.length +
-            "/" +
-            homes.length +
-            " huizen bereikbaar · " +
-            cars +
-            " auto’s · " +
-            incoming +
-            " onderweg naar dit bedrijf · basisvraag ≈ " +
-            Math.round(60 / intervalFor(d)) +
-            "/min",
-          8000,
+          !openFor(d)
+            ? "Opent over " + Math.ceil(d.opens - S.t) + " s"
+            : connected.length +
+                "/" +
+                homes.length +
+                " huizen · " +
+                cars +
+                " auto’s · " +
+                incoming +
+                " onderweg. " +
+                monitor(d) +
+                " · blauwgroen heen, goud terug",
+          9000,
         );
       }
       function showHomes() {
@@ -2083,10 +2539,26 @@
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.drawImage(base, 0, 0);
         frame(g);
+        for (let a of waveCells) {
+          let x = X(a) + 0.11 * Math.sin(S.t * 1.1 + a),
+            y = Y(a) + 0.23;
+          path(
+            [
+              [x - 0.12, y],
+              [x, y - 0.035],
+              [x + 0.12, y],
+            ],
+            "#ffffff68",
+            0.035,
+          );
+        }
         for (let d of S.shops) {
           let c = colors[d.color],
             height = d.big ? 2.82 : 1.82;
           local(d.a, pop(d));
+          if (!openFor(d)) {
+            g.globalAlpha = 0.5 + 0.09 * Math.sin(S.t * 4);
+          }
           let peak = rush();
           if (peak?.shop === d) {
             g.beginPath();
@@ -2100,7 +2572,7 @@
           box(-1.43, -height / 2 + 0.065, 2.86, height, 0.39, "#253c4320");
           box(-1.43, -height / 2, 2.86, height, 0.39, paper);
           box(-1.32, -height / 2 + 0.11, 2.64, height - 0.22, 0.32, c);
-          box(-0.27, height / 2 - 0.16, 0.54, 0.22, 0.07, c);
+          if (gates(d).includes(d.a + N)) box(-0.27, height / 2 - 0.16, 0.54, 0.22, 0.07, c);
           if (land) g.rotate(-Math.PI / 2);
           let w = land ? height - 0.22 : 2.64;
           for (let i = 0; i < 3; i++) box(-w / 2 + 0.23 + i * 0.18, -0.56, 0.092, 0.23, 0.04, "#ffffff85");
@@ -2110,13 +2582,69 @@
           box(-0.43, 0.015, 0.86, 0.047, 0, c);
           box(-0.07, -0.04, 0.14, 0.15, 0.03, c);
           g.restore();
-          local(d.a + N);
-          dot(0, 0, 0.285, c);
-          dot(0, 0, 0.148, paper);
-          g.restore();
+          if (!openFor(d)) {
+            local(d.a, 1, true);
+            box(-0.67, -0.39, 1.34, 0.72, 0.28, ink);
+            txt(Math.ceil(d.opens - S.t) + " s", 0, -0.02, 0.45, paper);
+            g.restore();
+          }
+          for (let entry of gates(d)) {
+            local(entry);
+            dot(0, 0, 0.285, c);
+            dot(0, 0, 0.148, paper);
+            g.restore();
+          }
         }
         for (let h of S.homes) {
-          local(h.a, pop(h), true);
+          let links = adj.get(h.a) || [],
+            legacy = links.length > 1;
+          if (links.length) {
+            let road = links[0].v;
+            if (legacy) {
+              let dirs = [
+                [0, -1],
+                [1, 0],
+                [0, 1],
+                [-1, 0],
+                [1, 1],
+                [-1, -1],
+                [-1, 1],
+                [1, -1],
+              ];
+              let clearance = ([x, y]) =>
+                Math.min(
+                  ...links.map((e) =>
+                    Math.hypot(
+                      (X(e.v) - X(h.a)) / e.len - x / Math.hypot(x, y),
+                      (Y(e.v) - Y(h.a)) / e.len - y / Math.hypot(x, y),
+                    ),
+                  ),
+                );
+              let [x, y] = dirs.sort((a, b) => clearance(b) - clearance(a))[0],
+                f = 0.58 / Math.hypot(x, y);
+              g.save();
+              g.translate(X(h.a), Y(h.a));
+              path(
+                [
+                  [0, 0],
+                  [x * f, y * f],
+                ],
+                paper,
+                0.17,
+              );
+              g.translate(x * f, y * f);
+              if (land) g.rotate(-Math.PI / 2);
+              g.scale(0.6, 0.6);
+            } else {
+              let f = Math.min(0.68, 0.75 / links[0].len);
+              linePoint(h.a, road, 0, f, ground, 0.46);
+              linePoint(h.a, road, 0, f, "#97a39e", 0.22);
+              dot(mix(X(h.a), X(road), f), mix(Y(h.a), Y(road), f), 0.126, paper);
+              local(h.a, pop(h) * 0.78, true);
+            }
+          } else local(h.a, pop(h) * 0.88, true);
+          if (!openFor(h)) g.globalAlpha = 0.55;
+
           let c = colors[h.color];
           box(-0.46, -0.28, 0.92, 0.79, 0.18, "#243b4325");
           box(-0.43, -0.29, 0.86, 0.73, 0.145, c);
@@ -2140,7 +2668,11 @@
             true,
           );
           box(-0.115, 0.04, 0.23, 0.4, 0.055, paper);
-          let n = h.n - S.cars.filter((v) => v.home === h.a).length;
+          if (S.mods.garages[h.a]) {
+            box(0.17, 0.11, 0.44, 0.38, 0.07, ink);
+            txt("+", 0.39, 0.31, 0.38, paper);
+          }
+          let n = countCars(h) - S.cars.filter((v) => v.home === h.a).length;
           for (let i = 0; i < n; i++) box(-0.24 + i * 0.28, -0.245, 0.19, 0.12, 0.04, "white");
           g.restore();
         }
@@ -2149,7 +2681,7 @@
           let [x, y] = pos(c, s),
             angle = c.angle ?? Math.atan2(s.dy, s.dx);
           if (s.type === "tunnel" && c.p > 0.25 && c.p < s.len - 0.25) return;
-          if (s.type === "fast") {
+          if (onDeck(s.type)) {
             let [u, v] = lift(s.a, s.b, c.p),
               [u1, v1] = lift(s.a, s.b, c.p + 0.025);
             x += u;
@@ -2159,6 +2691,12 @@
           g.save();
           g.translate(x, y);
           g.rotate(angle);
+          if (theme.matches) {
+            for (let y of [-0.068, 0.068]) {
+              dot(0.19, y, 0.049, "#fff8bc");
+              dot(-0.19, y, 0.039, "#ff6149");
+            }
+          }
           box(-0.192, -0.111, 0.384, 0.222, 0.065, "white");
           box(-0.17, -0.094, 0.34, 0.188, 0.05, colors[c.color]);
           box(0.018, -0.077, 0.066, 0.154, 0.02, "#1b3842");
@@ -2167,16 +2705,17 @@
         let elevated = [];
         for (let c of S.cars) {
           let s = segment(c);
-          if (s.type === "fast") elevated.push([c, s]);
+          if (onDeck(s.type)) elevated.push([c, s]);
           else car(c, s);
         }
         for (let k in S.junction) if (S.junction[k] === "light") signals(+k);
         for (let k in S.net)
-          if (S.net[k] === "fast") {
+          if (onDeck(S.net[k])) {
             let [a, b] = k.split("_").map(Number);
             drawDeck(a, b);
             for (let [c, s] of elevated) if (s.k === k) car(c, s);
           }
+        overlay();
         // Demand and deadlines remain visible above elevated roads.
         for (let d of S.shops)
           if (d.pins) {
@@ -2223,6 +2762,13 @@
           txt("+1", 0, -0.45 - (S.t - f.t) * 1.6, 0.54, "white");
           g.restore();
         }
+        if (mode === "turn" || mode === "second")
+          for (let d of S.shops)
+            for (let a of [d.a - N * (d.big ? 3 : 2), d.a + N, d.a - 2 - N, d.a + 2 - N])
+              if (!ports.has(a) && !house(a) && !blocked.has(a)) dot(X(a), Y(a), 0.25, "#15b990");
+        if (mode === "wide" && drag?.start != null && inside(drag.last))
+          for (let k of widenPath(drag.start, drag.last))
+            highlight(...k.split("_").map(Number), "#05c69e", 0.6);
         if (mode === "move") {
           for (let k in S.junction) {
             g.beginPath();
@@ -2232,7 +2778,7 @@
             g.stroke();
           }
           for (let k in S.net)
-            if (S.net[k] !== "road")
+            if (S.net[k] !== "road" && S.net[k] !== "viaduct")
               for (let n of k.split("_").map(Number)) {
                 g.beginPath();
                 g.arc(X(n), Y(n), 0.43, 0, Math.PI * 2);
@@ -2248,7 +2794,7 @@
             if (drag.item?.type === "fast" && drag.pair) drawDeck(drag.pair.u, drag.pair.v, true);
             else if (drag.pair?.u != null) showSpan(a);
             else dot(X(a), Y(a), 0.44, drag.pair ? "#00b37fa8" : "#ff704590");
-          } else if (isSpan(mode)) showSpan(a);
+          } else if (isSpan(mode) || drag.cross) showSpan(a);
           else dot(X(a), Y(a), 0.49, mode === "erase" ? "#ff725a70" : "#1da99755");
           let ramp = origin ?? drag.ramp;
           if (ramp != null && a !== ramp) drawDeck(ramp, a, true);
@@ -2307,8 +2853,13 @@
         if (labels[m]) notice(help[m]);
         else $("note").hidden = true;
       }
+      function applySnapshot(raw) {
+        let [net, junction, stock, roads, mods] = JSON.parse(raw);
+        Object.assign(S, { net, junction, stock, roads, mods });
+        prepare();
+      }
       function snapshot() {
-        return JSON.stringify([S.net, S.junction, S.stock, S.roads]);
+        return JSON.stringify([S.net, S.junction, S.stock, S.roads, S.mods]);
       }
       function change() {
         if (planning) {
@@ -2332,7 +2883,9 @@
           S.net[edge(a, b)]
         )
           return false;
+        if (terminal(a) || terminal(b) || (house(a) && house(b))) return false;
         if (t === "road") {
+          if (dist(a, b) > 1.42) return false;
           if (!S.roads) {
             notice("Geen wegdelen meer. Wis een weg of wacht tot de nieuwe week.");
             return false;
@@ -2356,12 +2909,47 @@
         return true;
       }
       function refund(k) {
+        if (S.mods.wide[k]) {
+          delete S.mods.wide[k];
+          S.stock.wide++;
+        }
         let t = S.net[k];
         if (t === "road") S.roads++;
         else S.stock[t]++;
         delete S.net[k];
       }
       function erase(a) {
+        for (let d of S.shops) {
+          let x = S.mods.doors[d.a];
+          if (x?.extra === a) {
+            delete x.extra;
+            S.stock.second++;
+            change();
+            return;
+          }
+          if (x?.main === a && x.extra !== d.a + N && !house(d.a + N) && !blocked.has(d.a + N)) {
+            delete x.main;
+            S.stock.turn++;
+            change();
+            return;
+          }
+        }
+        if (S.mods.garages[a]) {
+          delete S.mods.garages[a];
+          S.stock.garage++;
+          change();
+          return;
+        }
+        for (let k in S.net)
+          if (S.net[k] === "viaduct") {
+            let [u, v] = k.split("_").map(Number);
+            if ((u + v) / 2 === a) {
+              refund(k);
+              change();
+              return;
+            }
+          }
+
         if (S.junction[a]) {
           S.stock[S.junction[a]]++;
           delete S.junction[a];
@@ -2420,7 +3008,10 @@
                 v = b + dir;
               while (S.terrain[u] === terrain) u -= dir;
               while (S.terrain[v] === terrain) v += dir;
-              if (![u, v].every((n) => inside(n) && !blocked.has(n) && !S.terrain[n]) || S.net[edge(u, v)])
+              if (
+                ![u, v].every((n) => inside(n) && !blocked.has(n) && !S.terrain[n] && !terminal(n)) ||
+                S.net[edge(u, v)]
+              )
                 continue;
               if (Math.abs(X(u) - X(v)) > 6 || Math.abs(Y(u) - Y(v)) > 6) continue;
               let taken = false;
@@ -2464,6 +3055,8 @@
           return;
         }
         let { u, v } = pair;
+        if (pair.path)
+          for (let i = 1; i < pair.path.length; i++) line(pair.path[i - 1], pair.path[i], "#069c73", 0.33);
         line(u, v, paper, 0.74);
         line(u, v, "#069c73", 0.53);
         g.setLineDash([0.15, 0.12]);
@@ -2474,6 +3067,72 @@
           dot(X(n), Y(n), 0.23, "#069c73");
         }
       }
+
+      function widenPath(from, to) {
+        let q = [[from, []]],
+          seen = new Set([from]);
+        for (let [a, p] of q) {
+          if (a === to && p.length) return p;
+          if (p.length >= Math.min(6, S.stock.wide)) continue;
+          for (let { v, k, type } of adj.get(a) || [])
+            if (type === "road" && !S.mods.wide[k] && !seen.has(v) && !house(a) && !house(v)) {
+              q.push([v, [...p, k]]);
+              seen.add(v);
+            }
+        }
+        if (from === to) {
+          let link = adj
+            .get(to)
+            ?.find((e) => e.type === "road" && !S.mods.wide[e.k] && !house(e.v) && !house(to));
+          if (link) return [link.k];
+        }
+        return [];
+      }
+      function extraPlace(t, a) {
+        if (t === "garage") {
+          if (!house(a) || S.mods.garages[a]) return false;
+          S.mods.garages[a] = true;
+        } else if (t === "wide") {
+          let path = widenPath(drag?.start ?? a, a);
+          if (!path.length) return false;
+          for (let k of path) S.mods.wide[k] = true;
+          S.stock.wide -= path.length;
+          change();
+          return true;
+        } else if (t === "viaduct") {
+          let links = adj.get(a) || [];
+          if (!links.length || house(a) || ports.has(a) || S.junction[a]) return false;
+          let dirs = [1, N, N + 1, N - 1].filter((d) => links.every((e) => Math.abs(e.v - a) !== d));
+          let pair = dirs
+            .map((d) => [a - d, a + d, d])
+            .filter(
+              ([u, v]) =>
+                [u, v].every((n) => inside(n) && !blocked.has(n) && !S.terrain[n] && !house(n)) &&
+                !S.net[edge(u, v)],
+            );
+          if (!pair.length) return false;
+          let [u, v] = pair[0];
+          return add(u, v, t);
+        } else {
+          let d = S.shops.find(
+            (d) =>
+              [d.a - N * (d.big ? 3 : 2), d.a + N, d.a - 2 - N, d.a + 2 - N].includes(a) &&
+              !gates(d).includes(a),
+          );
+          if (!d || house(a) || blocked.has(a) || ports.has(a) || S.terrain[a]) return false;
+          let door = (S.mods.doors[d.a] ??= {});
+          if (t === "second") {
+            if (door.extra != null) return false;
+            door.extra = a;
+          } else {
+            if (door.main != null) S.stock.turn++;
+            door.main = a;
+          }
+        }
+        S.stock[t]--;
+        change();
+        return true;
+      }
       function place(a, t) {
         if (!inside(a)) return;
         if (!S.stock[t]) {
@@ -2481,7 +3140,12 @@
           setMode("road");
           return;
         }
-        if (t === "light" || t === "ring") {
+        if (extras.includes(t)) {
+          if (!extraPlace(t, a)) {
+            notice(help[t]);
+            return;
+          }
+        } else if (t === "light" || t === "ring") {
           if (
             (adj.get(a)?.length || 0) < 3 ||
             S.junction[a] ||
@@ -2495,7 +3159,7 @@
           S.stock[t]--;
           change();
         } else if (t === "fast") {
-          if (!adj.get(a)?.some((e) => e.type !== "fast")) {
+          if (house(a) || !adj.get(a)?.some((e) => e.type !== "fast")) {
             notice("Kies een bestaande weg als aansluiting");
             return;
           }
@@ -2534,7 +3198,8 @@
             .map((k) => a + k)
             .sort((a, b) => dist(a, to) - dist(b, to));
           for (let b of next) {
-            if (prev.has(b) || !inside(b) || blocked.has(b) || S.terrain[b]) continue;
+            if (prev.has(b) || !inside(b) || blocked.has(b) || S.terrain[b] || (house(b) && b !== to))
+              continue;
             if (X(a) !== X(b) && Y(a) !== Y(b)) {
               let u = cell(X(a), Y(b)),
                 v = cell(X(b), Y(a));
@@ -2550,7 +3215,146 @@
           }
         }
       }
+      // Crossing is committed only on reaching dry ground. Reuse an existing span for free.
+      function autoCross(start, b, dir) {
+        let type = S.terrain[b] === "water" ? "bridge" : "tunnel",
+          v = b;
+        while (S.terrain[v] === S.terrain[b]) v += dir;
+        if (
+          !inside(v) ||
+          blocked.has(v) ||
+          S.terrain[v] ||
+          Math.max(Math.abs(X(start) - X(v)), Math.abs(Y(start) - Y(v))) > 6
+        )
+          return null;
+        if (S.net[edge(start, v)] === type) return { u: start, v, type, reuse: true };
+        if (!S.stock[type] || terminal(start) || terminal(v) || (house(start) && house(v))) return null;
+        for (let [k, t] of Object.entries(S.net))
+          if (t === type) {
+            let [x, y] = k.split("_").map(Number);
+            for (let a = b; a !== v; a += dir) if (dist(a, x) + dist(a, y) - dist(x, y) < 0.001) return null;
+          }
+        return { u: start, v, type };
+      }
       function stroke(a, b) {
+        if (drag.stop) return;
+        if (drag.cross) {
+          if (S.terrain[b]) return;
+          let p = drag.cross;
+          drag.cross = null;
+          drag.pair = null;
+          if (b === p.u || b === p.path?.[0]) return;
+          if (p.path && dist(b, p.v) <= 1.42) {
+            for (let i = 1; i < p.path.length; i++) {
+              let u = p.path[i - 1],
+                v = p.path[i];
+              if (!S.net[edge(u, v)] && !add(u, v, "road")) {
+                drag.stop = true;
+                return;
+              }
+            }
+          }
+          if (dist(b, p.v) > 1.42 || (!p.reuse && !add(p.u, p.v, p.type))) {
+            drag.stop = true;
+            notice("Sleep recht naar de overkant");
+            return;
+          }
+          if (b !== p.v) {
+            if (terminal(b)) {
+              let entry = adj.get(b)[0].v;
+              if (entry !== p.v && !house(entry) && dist(entry, p.v) <= 2.9) {
+                drag.anchor = p.v;
+                stroke(p.v, entry);
+              }
+            } else stroke(p.v, b);
+          }
+          return;
+        }
+        if (S.terrain[b] && !S.terrain[a]) {
+          let pair = !blocked.has(a) ? autoCross(a, b, b - a) : null;
+          // A house or building at the water's edge needs space for its driveway.
+          // Find a nearby bank and preview the approach, without spending anything yet.
+          if (!pair) {
+            let from = drag.anchor ?? a;
+            if (terminal(from)) from = adj.get(from)[0].v;
+            if (!house(from) && !blocked.has(from) && !S.terrain[from]) {
+              let candidates = [];
+              for (let shift of [0, 1, -1, N, -N, N - 1, N + 1, 1 - N, -1 - N]) {
+                let u = a + shift;
+                if (house(u) || blocked.has(u) || S.terrain[u] || !inside(u)) continue;
+                for (let dir of [1, -1, N, -N, N + 1, N - 1, 1 - N, -1 - N]) {
+                  if (S.terrain[u + dir] !== S.terrain[b] || dist(u + dir, b) > 1.42) continue;
+                  let span = autoCross(u, u + dir, dir);
+                  if (!span || dist(span.v, b) > dist(span.u, span.v) + 0.1) continue;
+                  let path = detour(from, u);
+                  if (!path || path.length > 6) continue;
+                  let cost = path.slice(1).filter((n, i) => !S.net[edge(path[i], n)]).length;
+                  if (cost > S.roads) continue;
+                  candidates.push({
+                    ...span,
+                    path,
+                    rank: cost + dist(span.v, b + (b - a)) + dist(span.u, a) * 0.5 + (span.reuse ? 0 : 1),
+                  });
+                }
+              }
+              pair = candidates.sort((x, y) => x.rank - y.rank)[0];
+            }
+          }
+          drag.anchor = null;
+          if (!pair) {
+            let t = S.terrain[b] === "water" ? "bridge" : "tunnel";
+            notice(!S.stock[t] ? labels[t] + " niet op voorraad" : "Geen vrije oversteek in deze richting");
+            drag.stop = true;
+            return;
+          }
+          drag.cross = drag.pair = pair;
+          return;
+        }
+        if (terminal(a) && !S.net[edge(a, b)]) {
+          let entry = adj.get(a)[0].v;
+          if (house(entry)) {
+            drag.stop = true;
+            notice("Wis eerst de oprit tussen deze twee huizen");
+            return;
+          }
+          if (dist(entry, b) > 3) {
+            drag.stop = true;
+            return;
+          }
+          drag.anchor = entry;
+        }
+        if (house(a) && house(b) && !S.net[edge(a, b)]) {
+          let from = terminal(a) ? adj.get(a)[0].v : a,
+            to = terminal(b) ? adj.get(b)[0].v : b;
+          if (from === to) return;
+          let choices = [1, -1, N, -N, N - 1, N + 1, 1 - N, -1 - N]
+            .map((k) => a + k)
+            .filter((n) => inside(n) && !blocked.has(n) && !house(n) && !S.terrain[n] && dist(n, b) < 1.42);
+          for (let n of choices) {
+            let path = [from, n, to].filter((x, i, p) => !i || x !== p[i - 1]);
+            if (path.some((x, i) => i && dist(x, path[i - 1]) > 1.42)) continue;
+            if (path.slice(1).filter((x, i) => !S.net[edge(path[i], x)]).length > S.roads) continue;
+            if (n !== from && !S.net[edge(from, n)] && !add(from, n, "road")) continue;
+            if (n !== to && !S.net[edge(n, to)]) add(n, to, "road");
+            drag.anchor = null;
+            return;
+          }
+          drag.stop = true;
+          notice("Teken een zijstraat naast de huizen");
+          return;
+        }
+        if (terminal(b) && !S.net[edge(a, b)]) {
+          let entry = adj.get(b)[0].v;
+          if (!blocked.has(a) && !S.terrain[a]) drag.anchor ??= a;
+          if (entry !== a && dist(entry, a) <= 2.9 && !house(entry)) {
+            let from = drag.anchor;
+            drag.anchor = from;
+            stroke(from, entry);
+          }
+          drag.anchor = entry;
+          return;
+        }
+
         if (blocked.has(b)) {
           if (!blocked.has(a) && !S.terrain[a]) drag.anchor ??= a;
           return;
@@ -2583,7 +3387,7 @@
       // Relocation keeps the current object intact until a valid drop.
       function movable(a) {
         if (S.junction[a]) return { type: S.junction[a], node: a };
-        let nearby = (adj.get(a) || []).filter((e) => e.type !== "road");
+        let nearby = (adj.get(a) || []).filter((e) => e.type !== "road" && e.type !== "viaduct");
         let link = nearby.find((e) => e.type === "fast") || nearby[0];
         if (link) return { type: link.type, k: link.k, node: a, other: link.v };
         for (let [k, type] of Object.entries(S.net)) {
@@ -2594,7 +3398,7 @@
         return null;
       }
       function moveTarget(item, a) {
-        if (!item || !inside(a)) return null;
+        if (!item || !inside(a) || terminal(a)) return null;
         if (isSpan(item.type)) return spanAt(a, item.type);
         if (item.type === "fast") {
           if (
@@ -2666,7 +3470,7 @@
         }
         if (!tool && mode === "road" && blocked.has(a)) {
           let d = S.shops.find((d) => footprint(d.a, d.big).includes(a));
-          if (a === d.a) a += N;
+          if (a === d.a) a = gate(d);
           else return;
         }
         e.preventDefault();
@@ -2688,7 +3492,7 @@
         if (!drag || drag.id !== e.pointerId) return;
         if (drag.study) {
           if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 10) return;
-          drag.last = drag.study.a + N;
+          drag.last = gate(drag.study);
           drag.study = null;
           inspect = null;
           $("note").hidden = true;
@@ -2760,7 +3564,7 @@
       function cancelStroke() {
         if (!drag) return;
         if (snapshot() !== drag.before) {
-          [S.net, S.junction, S.stock, S.roads] = JSON.parse(drag.before);
+          applySnapshot(drag.before);
           change();
         }
         drag = null;
@@ -2805,6 +3609,15 @@
         b.onpointerdown = (e) => begin(e, t);
         $("tools").append(b);
       }
+      let more = document.createElement("button");
+      more.id = "more";
+      more.onclick = () => {
+        if (!drag) {
+          toolPage = 1 - toolPage;
+          setMode("road");
+        }
+      };
+      $("tools").append(more);
       $("undo").onclick = () => {
         if (drag) return;
         setMode("road");
@@ -2812,12 +3625,13 @@
           notice("Nog geen actie om terug te draaien");
           return;
         }
-        let [net, junction, stock, roads] = JSON.parse(undo.pop());
+        let raw = undo.pop(),
+          [net] = JSON.parse(raw);
         if (Object.keys(net).some((k) => k.split("_").some((n) => blocked.has(+n)))) {
           notice("Hier staat inmiddels een gebouw");
           return;
         }
-        Object.assign(S, { net, junction, stock, roads });
+        applySnapshot(raw);
         change();
         save();
       };
@@ -2871,10 +3685,12 @@
               ? "Spits " + Math.ceil(peak.remaining)
               : "Spits"
             : (S.daily ? "Dag · " : "Week ") + S.week;
+        if (S.rule === "rescue" && !alert) label = Math.max(0, Math.ceil(300 - S.t)) + " s";
         if (planning) label = "Bouwpauze";
         if ($("week").textContent !== label) $("week").textContent = label;
         $("week").classList.toggle("hot", !!alert || !!peak);
         if (!full) return;
+        $("stat").classList.toggle("active", heat);
         document.body.classList.toggle("planning", planning);
         $("pause").innerHTML = icon(planning ? "play" : "pause");
         $("pause").setAttribute("aria-label", planning ? "Verder spelen" : "Pauze en bouwen");
@@ -2884,15 +3700,20 @@
         $("two").classList.toggle("on", speed === 2);
         $("road").innerHTML = icon("road") + S.roads;
         for (let k of ["road", "erase", ...keys]) $(k).classList.toggle("on", mode === k);
+        more.innerHTML = icon(toolPage ? "undo" : "road") + (toolPage ? "Terug" : "Meer");
         for (let k of keys) {
+          $(k).hidden = extras.includes(k) !== !!toolPage;
           $(k).querySelector("b").textContent = S.stock[k];
           $(k).classList.toggle("empty", !S.stock[k]);
         }
         $("tip").textContent = origin != null ? "Kies het eindpunt" : help[mode];
       }
       function save() {
-        if (S.score > read("best", 0)) write("best", S.score);
-        if (S.daily && S.score > read("d" + S.seed, 0)) write("d" + S.seed, S.score);
+        if (!S.practice && S.rule !== "easy") {
+          if (S.score > read(recordKey(), 0)) write(recordKey(), S.score);
+          if (S.score > read("best", 0)) write("best", S.score);
+          if (S.daily && S.score > read("d" + S.seed, 0)) write("d" + S.seed, S.score);
+        }
         write("game", S);
       }
       function focusNew(d) {
@@ -2910,7 +3731,10 @@
         pinch = null;
         modal = "";
         $("veil").hidden = true;
-        if (!planning) undo = undo.slice(-1);
+        if (!planning) {
+          undo = undo.slice(-1);
+          S.design ??= snapshot();
+        }
         paused = planning = true;
         dirty = true;
         setMode("road");
@@ -2921,6 +3745,7 @@
         if (planning || S.planCars) {
           planning = false;
           delete S.planCars;
+          delete S.design;
           mode = "road";
           origin = null;
           undo = undo.slice(-1);
@@ -2932,6 +3757,95 @@
         paused = false;
         dirty = true;
         hud(true);
+      }
+
+      // Compare both layouts against the same random stream. New construction
+      // and weekly choices are excluded. Never commit simulated scores or timers.
+      function forecast(raw) {
+        const live = S,
+          oldFx = fx,
+          oldLoad = loadMap,
+          oldDirty = dirty,
+          oldFrame = reframe;
+        try {
+          dryRun = true;
+          trialStats = { times: [] };
+          fx = [];
+          loadMap = new Map(oldLoad);
+          S = JSON.parse(JSON.stringify(live));
+          applySnapshot(raw);
+          S.cars = S.planCars || S.cars;
+          repair();
+          let start = S.score,
+            peak = 0,
+            missed = false;
+          for (let i = 0; i < 1800; i++) {
+            tick();
+            let urgent = S.shops.filter((d) => d.pins >= 6);
+            peak = Math.max(peak, urgent.length);
+            if (urgent.some((d) => d.alarm >= 24)) missed = true;
+          }
+          let ts = trialStats.times;
+          return {
+            trips: S.score - start,
+            mean: ts.length ? (ts.reduce((a, b) => a + b) / ts.length).toFixed(1) + " s" : "–",
+            peak,
+            missed,
+          };
+        } finally {
+          S = live;
+          fx = oldFx;
+          loadMap = oldLoad;
+          rebuild();
+          dirty = oldDirty;
+          reframe = oldFrame;
+          dryRun = false;
+          trialStats = null;
+        }
+      }
+      function trial() {
+        if (S.testWeek === S.week) return;
+        let raw = S.design ?? snapshot();
+        if (raw === snapshot()) {
+          enterBuild();
+          notice("Pas eerst een weg aan tijdens deze bouwpauze.");
+          return;
+        }
+        let before = forecast(raw),
+          after = forecast(snapshot());
+        S.testWeek = S.week;
+        save();
+        panel("trial");
+        let p = $("panel");
+        p.innerHTML =
+          "<small>Proefrit · 30 seconden</small><h1>Voor en na</h1><table><tr><th></th><th>Voor</th><th>Na</th></tr>" +
+          [
+            ["Ritten", "trips"],
+            ["Gem. retour", "mean"],
+            ["Piek overbelast", "peak"],
+            ["Tijd op", "missed"],
+          ]
+            .map(([label, key]) => {
+              let fmt = (x) => (typeof x === "boolean" ? (x ? "Ja" : "Nee") : x);
+              return (
+                "<tr><td>" +
+                label +
+                "</td><td>" +
+                fmt(before[key]) +
+                "</td><td>" +
+                fmt(after[key]) +
+                "</td></tr>"
+              );
+            })
+            .join("") +
+          '</table><p>Dezelfde vraag, zonder nieuwe bouwplaatsen of weekkeuzes. Het spel staat stil.</p><button class="primary" id="keep">Ontwerp behouden</button><button id="rollback">Wijzigingen terugdraaien</button>';
+        $("keep").onclick = enterBuild;
+        $("rollback").onclick = () => {
+          applySnapshot(raw);
+          undo = [];
+          change();
+          enterBuild();
+        };
       }
       function panel(type) {
         fingers.clear();
@@ -2954,11 +3868,151 @@
           if (primary) b.className = "primary";
           p.append(b);
         }
+        p.scrollTop = 0;
+        if (type === "trial") return;
+        let back = () => panel(S.over ? "over" : "pause");
+        function item(name, desc, fn) {
+          btn(name + "<span>" + desc + "</span>", fn);
+          p.lastChild.className = "town";
+        }
+        if (type === "worlds") {
+          title("Nieuwe stad", "Kies een landschap");
+          worlds.forEach(([name, desc], i) => {
+            item(name, desc, () => {
+              choiceWorld = i;
+              panel("rules");
+            });
+            p.lastChild.style.borderLeft = "8px solid " + worlds[i][3];
+          });
+          btn("Terug", back);
+          return;
+        }
+        if (type === "rules") {
+          title("Spelvorm", worlds[choiceWorld][0]);
+          for (let [key, desc] of Object.entries({
+            classic: "Laat je stad zo lang mogelijk groeien",
+            easy: "Meer wegen, lagere vraag en geen tijdslimiet",
+            expert: "Hogere vraag, 23 wegen en geen proefrit",
+            rescue: "Red een bestaande stad met 15 wegdelen. Houd 5 minuten vol zonder weekbonus.",
+          })) {
+            let rec = read("high-" + choiceWorld + "-" + key, 0);
+            item(rules[key] + (rec ? " · " + rec : ""), desc, () => fresh(false, choiceWorld, key));
+          }
+          btn("Andere kaart", () => panel("worlds"));
+          return;
+        }
+        if (type === "photo") {
+          title(worlds[S.world][0], S.score + " ritten");
+          let old = [viewMode, zoom, factor, panX, panY, aim, heat, inspect];
+          viewMode = "all";
+          heat = false;
+          inspect = null;
+          dirty = true;
+          snapView();
+          paint();
+          let pic = new Image();
+          pic.id = "photo";
+          pic.alt = "Stadskaart";
+          pic.src = canvas.toDataURL();
+          p.append(pic);
+          [viewMode, zoom, factor, panX, panY, aim, heat, inspect] = old;
+          dirty = reframe = true;
+          let link = document.createElement("a");
+          link.download = "Bocht-" + S.seed + ".png";
+          link.href = pic.src;
+          link.textContent = "Bewaar als PNG";
+          p.append(link);
+          canvas.toBlob((blob) => {
+            if (!blob || modal !== "photo" || !pic.isConnected) return;
+            let files = [new File([blob], link.download, { type: "image/png" })];
+            if (navigator.canShare?.({ files }))
+              btn("Deel stadsfoto", () => navigator.share({ files }).catch(() => {}));
+          });
+          btn("Terug", back);
+          return;
+        }
+        if (type === "history") {
+          title("Van wijk tot stad", "Terugblik");
+          let map = document.createElement("canvas"),
+            slide = document.createElement("input"),
+            note = document.createElement("p");
+          map.width = 600;
+          map.height = 630;
+          let c = map.getContext("2d");
+          slide.type = "range";
+          slide.min = 0;
+          slide.max = S.history.length - 1;
+          slide.value = slide.max;
+          slide.ariaLabel = "Moment";
+          p.append(map, slide, note);
+          function render() {
+            let i = +slide.value,
+              r = S.history[i];
+            c.fillStyle = ground || "#ddd";
+            c.fillRect(0, 0, 600, 630);
+            let z = Math.min(275 / (S.w + 1), 298 / (S.h + 1));
+            c.save();
+            c.translate(300, 315);
+            c.scale(z, z);
+            c.lineCap = "round";
+            for (let a of options())
+              if (S.terrain[a]) {
+                c.fillStyle = S.terrain[a] === "water" ? water : "#999a87";
+                c.fillRect(X(a) - 0.5, Y(a) - 0.5, 1, 1);
+              }
+            for (let k of r.roads) {
+              let [a, b] = k.split("_").map(Number);
+              c.strokeStyle = asphalt;
+              c.lineWidth = 0.38;
+              c.beginPath();
+              c.moveTo(X(a), Y(a));
+              c.lineTo(X(b), Y(b));
+              c.stroke();
+            }
+            for (let [a, n] of r.homes) {
+              c.fillStyle = colors[n];
+              c.fillRect(X(a) - 0.45, Y(a) - 0.45, 0.9, 0.9);
+            }
+            for (let [a, n] of r.shops) {
+              c.fillStyle = colors[n];
+              c.fillRect(X(a) - 1.4, Y(a) - 1.4, 2.8, 1.8);
+            }
+            c.restore();
+            note.textContent =
+              r.t +
+              " s · " +
+              r.score +
+              " ritten · " +
+              r.homes.length +
+              " huizen · " +
+              r.shops.length +
+              " bedrijven";
+          }
+          slide.oninput = render;
+          render();
+          btn("Terug", back);
+          return;
+        }
+        function launch() {
+          start(pending.daily, undefined, pending.world, pending.rule);
+          if (S.rule === "rescue") {
+            enterBuild();
+            notice("Splits de twee routes · houd 300 seconden vol");
+          }
+        }
+        function fresh(daily, world = 0, rule = "classic") {
+          save();
+          pending = { daily, world, rule };
+          if (S.over || (S.t < 1 && !Object.keys(S.net).length)) launch();
+          else panel("confirm");
+        }
         if (type === "tips") {
           title("Zo speel je", "Geef de stad ruimte.");
-          para("① Trek een weg van een huis naar het witte rondje van dezelfde kleur.");
           para(
-            "② Auto’s halen pins op. Na de terugrit scoor je een punt. Bij 6 pins heb je 24 seconden om de rij te verkorten.",
+            "① Elk huis heeft één oprit. Sleep over water of bergen voor een automatische brug of tunnel.",
+          );
+          para(
+            "② Na de terugrit krijg je een punt. Bij 6 pins heb je 24 seconden. Tik op de score voor drukte.",
           );
           para(
             "③ Tik op Stad voor de hele kaart. Zoom met twee vingers en sleep op het kleine kaartje om te reizen.",
@@ -2981,10 +4035,12 @@
             btn(
               icon(k) + labels[k] + (S.bonusV2 ? " + " + weeklyRoads(k) + " wegdelen" : ""),
               () => {
-                S.stock[k]++;
+                S.stock[k] += k === "wide" ? 6 : 1;
+                toolPage = +extras.includes(k);
                 if (S.bonusV2) S.roads += weeklyRoads(k);
                 delete S.bonusV2;
                 delete S.choice;
+                checkpoint();
                 undo = [];
                 closePanel();
                 save();
@@ -2996,15 +4052,36 @@
         } else if (type === "confirm") {
           title("Nieuwe stad", "Huidig spel vervangen?");
           para("Je start opnieuw. Je records blijven bewaard.");
-          btn("Start opnieuw", () => start(pending), true);
+          btn("Start opnieuw", launch, true);
           btn("Terug", () => panel("pause"));
         } else {
           title(
-            (S.daily ? "Dagkaart " : "Kaart ") + S.seed + " · Week " + S.week,
-            type === "over" ? "De rij werd te lang" : S.score + " ritten",
+            worlds[S.world][0] + " · " + rules[S.rule] + " · " + S.seed,
+            type === "over" ? (S.won ? "Stad gered!" : "De rij werd te lang") : S.score + " ritten",
           );
-          if (type === "over") para(S.score + " ritten voltooid");
-          para("Record " + Math.max(read("best", 0), S.score) + "  ·  Vandaag " + read("d" + dateKey(), 0));
+          if (type === "over") {
+            para(
+              S.score +
+                " ritten in " +
+                Math.round(S.t) +
+                " s · " +
+                S.homes.length +
+                " huizen · " +
+                S.shops.length +
+                " bedrijven",
+            );
+            if (!S.won) {
+              let d = urgent();
+              para('<b style="color:' + colors[d.color] + '">●</b> ' + d.pins + " wachtend · " + monitor(d));
+            }
+          }
+          para(
+            S.practice
+              ? "Oefenronde · geen record"
+              : S.rule === "easy"
+                ? "Vrij spelen · zonder eindtijd"
+                : "Kaartrecord " + read(recordKey(), 0) + " · Beste ooit " + read("best", 0),
+          );
           if (S.relief && type !== "over") para("Update · 12 extra wegdelen en een extra brug.");
           if (type !== "over")
             btn(
@@ -3016,25 +4093,54 @@
               },
               true,
             );
-          else btn("Zelfde kaart", () => start(S.daily, S.seed), true);
+          else {
+            btn(
+              "Zelfde kaart",
+              () => {
+                start(S.daily, S.seed, S.world, S.rule);
+                if (S.rule === "rescue") enterBuild();
+              },
+              true,
+            );
+            let cp = read("checkpoint", null);
+            if (
+              cp &&
+              cp.seed === S.seed &&
+              cp.world === S.world &&
+              cp.rule === S.rule &&
+              cp.week === S.week &&
+              !S.won
+            )
+              btn("Week opnieuw · oefenen", () => restoreWeek(cp));
+            if (S.history.length) btn("Bekijk stadsgroei", () => panel("history"));
+            btn("Speel ontspannen verder", () => {
+              S.over = S.won = false;
+              S.practice = true;
+              S.rule = "easy";
+              S.daily = false;
+              S.nextShop = S.t + 20;
+              S.nextHome = S.t + 30;
+              for (let d of S.shops) d.alarm = 0;
+              enterBuild();
+            });
+          }
           if (type !== "over") {
             btn("Bouwen in pauze", enterBuild);
+            if (planning && S.rule !== "expert" && S.testWeek !== S.week)
+              btn("Proefrit · 30 seconden", trial);
+            btn(heat ? "Verkeerskaart uit" : "Verkeerskaart aan", () => {
+              enterBuild();
+              toggleHeat();
+            });
             btn("Nieuw bedrijf · " + (autoBuild ? "auto-pauze aan" : "auto-pauze uit"), () => {
               autoBuild = !autoBuild;
               write("autoBuild", autoBuild);
               panel("pause");
             });
           }
-          function fresh(d) {
-            save();
-            if (S.over || S.t < 1) start(d);
-            else {
-              pending = d;
-              panel("confirm");
-            }
-          }
-          btn("Willekeurige stad", () => fresh(false));
-          btn("Daguitdaging", () => fresh(true));
+          btn("Stadsfoto", () => panel("photo"));
+          btn("Nieuwe stad · 6 kaarten", () => panel("worlds"));
+          btn("Daguitdaging · " + read("d" + dateKey(), 0), () => fresh(true));
           if (type !== "over") btn("Speluitleg", () => panel("tips"));
         }
         p.insertAdjacentHTML("beforeend", '<span id="status">' + offline + "</span>");
@@ -3079,7 +4185,13 @@
       window.addEventListener("pagehide", suspend);
       window.addEventListener("contextmenu", (e) => e.preventDefault());
       for (let ev of ["gesturestart", "gesturechange", "gestureend", "touchmove"])
-        document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+        document.addEventListener(
+          ev,
+          (e) => {
+            if (!e.target.closest("#panel")) e.preventDefault();
+          },
+          { passive: false },
+        );
       new ResizeObserver(() => {
         if (W !== canvas.clientWidth || H !== canvas.clientHeight) size();
       }).observe(canvas);
@@ -3122,6 +4234,11 @@
           migrateMap();
           save();
         }
+        prepare();
+        S.edition = 9;
+        S.world ??= 0;
+        S.rule ??= S.daily ? "daily" : "classic";
+        S.history ??= [];
         rebuild();
         resetCamera();
         snapView();
